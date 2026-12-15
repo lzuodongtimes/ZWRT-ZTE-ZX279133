@@ -1,0 +1,352 @@
+name: 【ZWRT 全机型】源码随固件 release 发布（ZTE ZX279133/279132）
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build.yml'
+  schedule:
+    - cron: '15 */6 * * *'
+
+permissions:
+  contents: write
+
+env:
+  REPO: ${{ github.repository }}
+  UPSTREAM_URL: https://github.com/fxfall/ZWRT.git
+  UPSTREAM_BRANCH: next
+  FW_TAG_PREFIX: zwrt-v
+  SRC_ASSET: zwrt-src.tar.gz
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    outputs:
+      state: ${{ steps.check.outputs.state }}
+      should_build: ${{ steps.check.outputs.should_build }}
+      devices: ${{ steps.check.outputs.devices }}
+      upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      source_mode: ${{ steps.check.outputs.source_mode }}
+    steps:
+      - name: Probe upstream; fall back to last firmware release source
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_head() {
+            local u="$1" b="$2" v=""
+            for _ in 1 2 3; do
+              v=$(git ls-remote "$u" "refs/heads/$b" 2>/dev/null | awk '{print $1}' || true)
+              if [ ${#v} -eq 40 ] && [ -z "$(printf %s "$v" | tr -d '0-9a-f')" ]; then
+                printf %s "$v"; return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          SOURCE_MODE=upstream
+          if SRC_SHA=$(fetch_head "$UPSTREAM_URL" "$UPSTREAM_BRANCH"); then
+            echo "Latest fxfall/ZWRT $UPSTREAM_BRANCH HEAD: $SRC_SHA"
+          else
+            echo "::warning::fxfall/ZWRT 不可达（含删库/网络中断），改用最后固件 release 里的源码"
+            SOURCE_MODE=mirror
+            SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+              --jq '.[] | select(.tag_name | startswith("zwrt-v")) | .body' 2>/dev/null \
+              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            if [ ${#SRC_SHA} -ne 40 ]; then
+              echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
+              echo "state=frozen" >> "$GITHUB_OUTPUT"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "source_mode=none" >> "$GITHUB_OUTPUT"
+              echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "devices=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Last firmware release SHA (fallback): $SRC_SHA"
+          fi
+
+          echo "state=active" >> "$GITHUB_OUTPUT"
+          echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+
+          # 与最后一次固件实际编译时用的源码 SHA 比，未编过/有更新才编
+          LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("zwrt-v")) | .body' 2>/dev/null \
+            | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+          echo "Last firmware built from: ${LAST_BUILT:-none}"
+          if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
+            SHOULD_BUILD="true"
+          else
+            SHOULD_BUILD="false"
+          fi
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+          if [ "$SHOULD_BUILD" != "true" ]; then
+            echo "该源码版本已编过固件，跳过本轮编译。"
+            echo "devices=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 取一份源码用于动态探测机型（所有 define Device/<name> 且含 DEVICE_MODEL 的具体机型）
+          rm -rf /tmp/zwrt-probe /tmp/probe-dl
+          if [ "$SOURCE_MODE" = "upstream" ]; then
+            git clone --depth=1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/zwrt-probe
+          else
+            mkdir -p /tmp/probe-dl
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("zwrt-v")) | .tag_name] | .[0]')
+            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir /tmp/probe-dl
+            tar -xzf "/tmp/probe-dl/$SRC_ASSET" -C /tmp
+            mv /tmp/mirror-src /tmp/zwrt-probe
+          fi
+
+          python3 - <<'PY' > /tmp/devices.txt
+          import os, re
+          root = "/tmp/zwrt-probe/target/linux/zte/image"
+          found = {}
+          for base, _dirs, files in os.walk(root):
+              for fn in files:
+                  if not fn.endswith(".mk"):
+                      continue
+                  path = os.path.join(base, fn)
+                  s = open(path, encoding="utf-8", errors="replace").read()
+                  for m in re.finditer(r"define Device/([A-Za-z0-9_-]+)\n(.*?)\nendef", s, re.S):
+                      name, body = m.group(1), m.group(2)
+                      if "DEVICE_MODEL" in body:
+                          found[name] = True
+          for name in sorted(found):
+              print(name)
+          PY
+
+          DEVICE_LIST=$(cat /tmp/devices.txt | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "Detected devices ($(echo "$DEVICE_LIST" | jq length)): $DEVICE_LIST"
+          [ "$(echo "$DEVICE_LIST" | jq length)" -gt 0 ] || { echo "::error::没探测到任何机型，拒绝继续"; echo "devices=[]" >> "$GITHUB_OUTPUT"; exit 1; }
+          echo "devices=$DEVICE_LIST" >> "$GITHUB_OUTPUT"
+          rm -rf /tmp/zwrt-probe /tmp/probe-dl
+
+  prepare-source:
+    needs: check-upstream
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Prepare source snapshot (from upstream or last firmware release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_MODE: ${{ needs.check-upstream.outputs.source_mode }}
+          UPSTREAM_URL: ${{ env.UPSTREAM_URL }}
+          UPSTREAM_BRANCH: ${{ env.UPSTREAM_BRANCH }}
+          SRC_ASSET: ${{ env.SRC_ASSET }}
+        run: |
+          set -euo pipefail
+          if [ "$SOURCE_MODE" = "upstream" ]; then
+            rm -rf /tmp/mirror-src
+            git clone --depth=1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/mirror-src
+            SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+            # 保留 .git 浅克隆：VERSION_CODE / git describe 可能依赖它
+            tar -czf "$SRC_ASSET" -C /tmp mirror-src
+            echo "upstream snapshot: $SNAP_SHA"
+          else
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("zwrt-v")) | .tag_name] | .[0]')
+            echo "upstream unavailable; reuse source from $LAST_TAG"
+            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
+          fi
+          test -s "$SRC_ASSET"
+          ls -lh "$SRC_ASSET"
+          rm -rf /tmp/mirror-src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-snapshot
+          path: zwrt-src.tar.gz
+          if-no-files-found: error
+
+  build:
+    needs: [check-upstream, prepare-source]
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        device: ${{ fromJson(needs.check-upstream.outputs.devices) }}
+    steps:
+      - name: Checkout (for workspace)
+        uses: actions/checkout@v4
+
+      - name: Free up disk space before build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /opt/pipx /usr/share/swift /usr/share/miniconda \
+            /root/.cache /tmp/* /var/tmp/* 2>/dev/null || true
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+          docker system prune -af --volumes 2>/dev/null || true
+          FREE_GB=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          echo "Free on /: ${FREE_GB}G"
+          if [ "${FREE_GB:-0}" -lt 20 ]; then
+            sudo rm -rf /usr/local/go /usr/local/.ghcup /opt/microsoft /usr/local/share/powershell 2>/dev/null || true
+            sudo apt-get clean
+          fi
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bzip2 ccache clang cmake cpio curl \
+            device-tree-compiler flex g++ gawk gcc-multilib g++-multilib gettext git \
+            libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget jq
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Download source snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot
+          path: source-dl
+      - name: Extract source snapshot
+        env:
+          SRC_ASSET: ${{ env.SRC_ASSET }}
+        run: |
+          set -euo pipefail
+          tar -xzf "source-dl/$SRC_ASSET" -C /tmp
+          mv /tmp/mirror-src /tmp/zwrt
+          rm -rf source-dl
+          git -C /tmp/zwrt tag -f v0.0.0-build 2>/dev/null || true
+          echo "source rev: $(git -C /tmp/zwrt describe --tags --always 2>/dev/null || echo unknown)"
+
+      - name: Update and install feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/zwrt
+          # GitHub 对匿名 git clone 限流 60/h/IP；多机型并发 clone feed 会撞 403。
+          git config --global http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          feeds_ok=0
+          for i in 1 2 3; do
+            if ./scripts/feeds update -a; then feeds_ok=1; break; fi
+            echo "feeds update 第 $i 次失败，清理残留后重试"
+            rm -rf feeds package/feeds 2>/dev/null || true
+            sleep 10
+          done
+          [ "$feeds_ok" = 1 ] || { echo "feeds update 连续 3 次失败，中止"; exit 1; }
+          ./scripts/feeds install -a
+
+      - name: Configure ${{ matrix.device }}
+        env:
+          DEVICE_NAME: ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+          cd /tmp/zwrt
+          # 先用默认配置生成完整的 Kconfig 元数据（含所有 TARGET_DEVICE_* 符号）
+          make defconfig
+
+          # device 符号由 target-metadata.pl 生成，名字里的 -/. 会被 sanitize 成 _。
+          # 不靠猜：把所有候选形式都在 .config 里试，取实际存在的那个。
+          BASE="CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_"
+          CANON=$(printf '%s' "$DEVICE_NAME" | tr '.-' '__')
+          CANDIDATES="$BASE$DEVICE_NAME $BASE$CANON"
+          TARGET_SYM=""
+          for s in $CANDIDATES; do
+            if grep -qE "^${s}=y|^# ${s} is not set" .config; then TARGET_SYM="$s"; break; fi
+          done
+          if [ -z "$TARGET_SYM" ]; then
+            echo "::error::在 .config 里找不到机型 $DEVICE_NAME 的 device 符号（试过：$CANDIDATES）"
+            grep -E "^${BASE}" .config | head -30 || true
+            exit 1
+          fi
+          echo "Resolved device symbol: $TARGET_SYM (source name: $DEVICE_NAME)"
+
+          # 显式锁定目标平台/subtarget，清掉其它所有 device
+          sed -i 's/^# CONFIG_TARGET_zte is not set/CONFIG_TARGET_zte=y/' .config
+          grep -q '^CONFIG_TARGET_zte=y' .config || echo 'CONFIG_TARGET_zte=y' >> .config
+          sed -i 's/^# CONFIG_TARGET_zte_zx279133 is not set/CONFIG_TARGET_zte_zx279133=y/' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133=y' .config || echo 'CONFIG_TARGET_zte_zx279133=y' >> .config
+          for sym in $(grep -oE "^${BASE}[A-Za-z0-9_]+=y" .config | cut -d= -f1); do
+            [ "$sym" = "$TARGET_SYM" ] || sed -i "s/^${sym}=y/# ${sym} is not set/" .config
+          done
+          grep -q "^${TARGET_SYM}=y" .config || sed -i "s/^# ${TARGET_SYM} is not set/${TARGET_SYM}=y/" .config
+          grep -q "^${TARGET_SYM}=y" .config || echo "${TARGET_SYM}=y" >> .config
+
+          # olddefconfig：保留手动设置、只补新增符号（避免 defconfig 二次重置）
+          make olddefconfig
+          echo "Selected device:"
+          grep -E "^${BASE}.*=y" .config || true
+          grep -q "^${TARGET_SYM}=y" .config || { echo "::error::机型 $DEVICE_NAME 未生效"; exit 1; }
+
+      - name: Download sources, compile, collect ${{ matrix.device }}
+        run: |
+          cd /tmp/zwrt
+          make download -j8
+          find dl -size -1024c -exec rm -f {} \; || true
+          make -j$(nproc) || yes "" | make -j1 V=s
+
+          OUT="${{ github.workspace }}/release-files/${{ matrix.device }}"
+          mkdir -p "$OUT"
+          find bin/targets -type f \( -name "*.bin" -o -name "*.itb" -o -name "*.img" -o -name "*.ubi" -o -name "sha256sums" \) \
+            -exec cp {} "$OUT/" \;
+          echo "== collected for ${{ matrix.device }} =="
+          ls -la "$OUT"
+          rm -rf build_dir/ staging_dir/ logs/ bin/ dl/ tmp/ .config.old 2>/dev/null || true
+          rm -rf /tmp/zwrt 2>/dev/null || true
+          df -h
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ matrix.device }}
+          path: release-files/${{ matrix.device }}/*
+          if-no-files-found: warn
+
+  release:
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+
+      - name: Collect release files without device prefix
+        run: |
+          mkdir -p final-release
+          for dir in all-artifacts/zwrt-*; do
+            [ -d "$dir" ] || continue
+            dev=$(basename "$dir" | sed 's/^zwrt-//')
+            for f in "$dir"/*; do
+              [ -f "$f" ] || continue
+              base=$(basename "$f")
+              if [ "$base" = "sha256sums" ]; then
+                cp "$f" "final-release/${dev}-sha256sums"
+              else
+                # 固件名带机型前缀（immortalwrt-zte_zx279133-...），已可区分，直接保留
+                cp "$f" "final-release/$base"
+              fi
+            done
+          done
+          echo "firmware files: $(find final-release -type f | wc -l)"
+          ls -la final-release | head -40
+          [ "$(find final-release -type f | wc -l)" -gt 0 ] || { echo "::error::没有任何固件产物，拒绝发布空 release"; exit 1; }
+
+      - name: Attach source snapshot to release
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot
+          path: final-release
+      - name: Publish release with source
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zwrt-v${{ github.run_number }}
+          name: ZWRT 全机型固件 #${{ github.run_number }}
+          body: |
+            Automated build from fxfall/ZWRT source (upstream or last firmware release snapshot)
+            upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
+            source_mode: ${{ needs.check-upstream.outputs.source_mode }}
+            source_asset: zwrt-src.tar.gz
+          files: final-release/*
+          fail_on_unmatched_files: false
+
+      - name: Clean release staging directories
+        if: always()
+        run: |
+          rm -rf all-artifacts final-release || true
