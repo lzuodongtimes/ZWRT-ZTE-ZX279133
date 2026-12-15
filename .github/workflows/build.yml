@@ -237,40 +237,16 @@ jobs:
         run: |
           set -euo pipefail
           cd /tmp/zwrt
-          # 先用默认配置生成完整的 Kconfig 元数据（含所有 TARGET_DEVICE_* 符号）
+          # 照搬上游 ZWRT CI 已验证的单机型配置法：先写 3 行 .config，再 make defconfig。
+          # 关键点：必须先指定 target/subtarget/device，否则默认平台(x86)下 Kconfig
+          # 根本不生成 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_* 符号，探测必然失败。
+          TARGET_SYM="CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE_NAME}"
+          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\n' "$TARGET_SYM" > .config
           make defconfig
 
-          # device 符号由 target-metadata.pl 生成，名字里的 -/. 会被 sanitize 成 _。
-          # 不靠猜：把所有候选形式都在 .config 里试，取实际存在的那个。
-          BASE="CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_"
-          CANON=$(printf '%s' "$DEVICE_NAME" | tr '.-' '__')
-          CANDIDATES="$BASE$DEVICE_NAME $BASE$CANON"
-          TARGET_SYM=""
-          for s in $CANDIDATES; do
-            if grep -qE "^${s}=y|^# ${s} is not set" .config; then TARGET_SYM="$s"; break; fi
-          done
-          if [ -z "$TARGET_SYM" ]; then
-            echo "::error::在 .config 里找不到机型 $DEVICE_NAME 的 device 符号（试过：$CANDIDATES）"
-            grep -E "^${BASE}" .config | head -30 || true
-            exit 1
-          fi
           echo "Resolved device symbol: $TARGET_SYM (source name: $DEVICE_NAME)"
-
-          # 显式锁定目标平台/subtarget，清掉其它所有 device
-          sed -i 's/^# CONFIG_TARGET_zte is not set/CONFIG_TARGET_zte=y/' .config
-          grep -q '^CONFIG_TARGET_zte=y' .config || echo 'CONFIG_TARGET_zte=y' >> .config
-          sed -i 's/^# CONFIG_TARGET_zte_zx279133 is not set/CONFIG_TARGET_zte_zx279133=y/' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133=y' .config || echo 'CONFIG_TARGET_zte_zx279133=y' >> .config
-          for sym in $(grep -oE "^${BASE}[A-Za-z0-9_]+=y" .config | cut -d= -f1); do
-            [ "$sym" = "$TARGET_SYM" ] || sed -i "s/^${sym}=y/# ${sym} is not set/" .config
-          done
-          grep -q "^${TARGET_SYM}=y" .config || sed -i "s/^# ${TARGET_SYM} is not set/${TARGET_SYM}=y/" .config
-          grep -q "^${TARGET_SYM}=y" .config || echo "${TARGET_SYM}=y" >> .config
-
-          # olddefconfig：保留手动设置、只补新增符号（避免 defconfig 二次重置）
-          make olddefconfig
           echo "Selected device:"
-          grep -E "^${BASE}.*=y" .config || true
+          grep -E "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y" .config || true
           grep -q "^${TARGET_SYM}=y" .config || { echo "::error::机型 $DEVICE_NAME 未生效"; exit 1; }
 
       - name: Download sources, compile, collect ${{ matrix.device }}
