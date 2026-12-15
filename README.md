@@ -37,11 +37,29 @@
 
 ### 上游源码标注的硬件验证状态
 
-| 机型 | 上游标注 | 说明 |
+以下状态来自上游 `fxfall/ZWRT` 的 README 与机型注释，是作者对每款设备真机验证情况的原始标注，本仓库不另行判断。
+
+| 机型（device） | 型号 | 上游标注的验证状态 |
 | --- | --- | --- |
-| `zte_f7615mv30` | ✅ 已在真机验证（2026-12-14） | 注释明确写 "verified on real hardware 2026-12-14"，含 U-Boot TTL 验证记录 |
-| `zte_f7615mv3` | ⚠️ Stage-1，仅 RAM 验证 | 只产出 initramfs.itb，kernel/UBI 固件标记为 read-only，等待真机 SPI-NAND ID/OOB 与 U-Boot 验证 |
-| 其余 15 款 | 源码未标注真机验证结论 | 机型定义齐备、纳入编译，但注释中没有明确的"已真机验证"声明 |
+| `zte_g7715v5` | ZXHN G7715V5 | ✅ 持久化已实机验证 |
+| `zte_g7615av5` | ZXHN G7615AV5 | ✅ 已完成实机测试验收（Wi-Fi 1000s 压测、2.5G、Combo PON） |
+| `zte_f7615mv30` | ZXHN F7615MV30 | ✅ 已实机验证刷机 / Wi-Fi / USB（O5 光口待带纤实测） |
+| `zte_f7615uv3b` | ZXHN F7615UV3b | 🔶 测试 / 实机验证中 |
+| `zte_g7615` | ZXHN G7615 | ⚠️ 测试 / 未实机验证；暂仅出 initramfs.itb |
+| `zte_f7615mv3` | ZXHN F7615MV3 | ⚠️ 测试机型 / 未实机验证；暂仅出 initramfs.itb（全闪存只读保护，待核验 SPI-NAND 与 U-Boot） |
+| `zte_g7615v2` | ZXHN G7615V2 | ⚠️ 测试 / 未实机验证 |
+| `zte_f7015uv3b` | ZXHN F7015UV3b | ⚠️ 测试 / 未实机验证 |
+| `skyworth_sk-d849n-cu` | SKYWORTH SK-D849N CU | ⚠️ 测试 / 未实机验证 |
+| `zte_zxslc-sr1010` | ZXSLC SR1010 | 上游未标注真机验证结论（定义齐备、纳入编译） |
+| `zte_zxslc-sr1010-max` | ZXSLC SR1010 Max | 上游未标注真机验证结论 |
+| `star_sg350h` | STAR SG350H | 上游未标注真机验证结论 |
+| `cmdc_hx5-9salite` | CMDC HX5-9saLite | 上游未标注真机验证结论 |
+| `zte_f7005mv3` | ZXHN F7005MV3 | 上游未标注真机验证结论 |
+| `zte_f7005tv3` | ZXHN F7005TV3 | 上游未标注真机验证结论 |
+| `skyworth_sk-d840n` | SKYWORTH SK-D840N | 上游未标注真机验证结论 |
+| `zte_f7015tv3` | ZXHN F7015TV3 | 上游未标注（该机型有独立定义与 DTS，但上游 README 机型表未列出） |
+
+> **固件 ≠ 机型数**：17 款机型中，`zte_g7615` 与 `zte_f7615mv3` 目前只产出 `initramfs.itb` 内存引导镜像（刷机需先自行验证），其余 15 款产出 `squashfs-sysupgrade.bin` 可刷固件 + `initramfs.itb`。所以严格说"可刷固件"目前是 15 款，不是 17 款。
 
 ### 本仓库 CI 编译验证状态
 
