@@ -16,7 +16,7 @@ env:
   REPO: ${{ github.repository }}
   UPSTREAM_URL: https://github.com/fxfall/ZWRT.git
   UPSTREAM_BRANCH: next
-  FW_TAG_PREFIX: zwrt-v
+  FW_TAG_PREFIX: zwrt-
   SRC_ASSET: zwrt-src.tar.gz
 
 jobs:
@@ -27,6 +27,8 @@ jobs:
       should_build: ${{ steps.check.outputs.should_build }}
       devices: ${{ steps.check.outputs.devices }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      upstream_short_sha: ${{ steps.check.outputs.upstream_short_sha }}
+      build_date: ${{ steps.check.outputs.build_date }}
       source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
       - name: Probe upstream; fall back to last firmware release source
@@ -53,8 +55,8 @@ jobs:
           else
             echo "::warning::fxfall/ZWRT 不可达（含删库/网络中断），改用最后固件 release 里的源码"
             SOURCE_MODE=mirror
-            SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-              --jq '.[] | select(.tag_name | startswith("zwrt-v")) | .body' 2>/dev/null \
+            SRC_SHA=$(gh api "repos/$REPO/releases?per_page=100" \
+              --jq 'sort_by(.created_at) | reverse | .[0].body // ""' 2>/dev/null \
               | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
@@ -62,25 +64,46 @@ jobs:
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               echo "source_mode=none" >> "$GITHUB_OUTPUT"
               echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "upstream_short_sha=" >> "$GITHUB_OUTPUT"
+              echo "build_date=" >> "$GITHUB_OUTPUT"
               echo "devices=[]" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "Last firmware release SHA (fallback): $SRC_SHA"
           fi
 
+          SHORT_SHA="${SRC_SHA:0:8}"
+          BUILD_DATE="$(date -u +%Y.%m.%d)"
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
 
-          # 与最后一次固件实际编译时用的源码 SHA 比，未编过/有更新才编
-          LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("zwrt-v")) | .body' 2>/dev/null \
-            | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
-          echo "Last firmware built from: ${LAST_BUILT:-none}"
-          if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
-            SHOULD_BUILD="true"
+          # 取最新一条固件 Release（按 created_at 倒序，不依赖默认顺序）正文里记录的 upstream_sha
+          LAST_BUILT=""
+          REL_READ_FAILED=0
+          if ! REL_BODY=$(gh api "repos/$REPO/releases?per_page=100" \
+              --jq 'sort_by(.created_at) | reverse | .[0].body // ""' 2>/dev/null); then
+            REL_READ_FAILED=1
           else
+            LAST_BUILT=$(printf '%s' "$REL_BODY" \
+              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+          fi
+          echo "Last firmware built from: ${LAST_BUILT:-none}"
+
+          # 手动/推送触发强制编；定时触发按源码 SHA 比对：同一源码已编过则跳过
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            SHOULD_BUILD="true"
+          elif [ "$REL_READ_FAILED" = "1" ]; then
+            echo "::warning::读取历史 Release 失败，本轮定时运行保守跳过，等待下次巡检。"
             SHOULD_BUILD="false"
+          elif [ -z "$LAST_BUILT" ]; then
+            SHOULD_BUILD="true"
+          elif [ "$SRC_SHA" = "$LAST_BUILT" ]; then
+            SHOULD_BUILD="false"
+          else
+            SHOULD_BUILD="true"
           fi
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
 
@@ -96,7 +119,7 @@ jobs:
             git clone --depth=1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/zwrt-probe
           else
             mkdir -p /tmp/probe-dl
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("zwrt-v")) | .tag_name] | .[0]')
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq 'sort_by(.created_at) | reverse | .[0].tag_name // ""')
             gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir /tmp/probe-dl
             tar -xzf "/tmp/probe-dl/$SRC_ASSET" -C /tmp
             mv /tmp/mirror-src /tmp/zwrt-probe
@@ -148,7 +171,7 @@ jobs:
             tar -czf "$SRC_ASSET" -C /tmp mirror-src
             echo "upstream snapshot: $SNAP_SHA"
           else
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("zwrt-v")) | .tag_name] | .[0]')
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq 'sort_by(.created_at) | reverse | .[0].tag_name // ""')
             echo "upstream unavailable; reuse source from $LAST_TAG"
             gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
           fi
@@ -312,8 +335,8 @@ jobs:
       - name: Publish release with source
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.FW_TAG_PREFIX }}${{ github.run_number }}
-          name: ZWRT 全机型固件 ${{ env.FW_TAG_PREFIX }}${{ github.run_number }}
+          tag_name: ${{ env.FW_TAG_PREFIX }}${{ needs.check-upstream.outputs.build_date }}-${{ needs.check-upstream.outputs.upstream_short_sha }}
+          name: ZWRT 25.12-SNAPSHOT ${{ needs.check-upstream.outputs.build_date }} (${{ needs.check-upstream.outputs.upstream_short_sha }})
           body: |
             Automated build from fxfall/ZWRT source (upstream or last firmware release snapshot)
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
