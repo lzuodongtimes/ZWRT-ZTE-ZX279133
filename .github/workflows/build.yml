@@ -312,8 +312,8 @@ jobs:
       - name: Publish release with source
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: zwrt-v${{ github.run_number }}
-          name: ZWRT 全机型固件 #${{ github.run_number }}
+          tag_name: ${{ env.FW_TAG_PREFIX }}${{ github.run_number }}
+          name: ZWRT 全机型固件 ${{ env.FW_TAG_PREFIX }}${{ github.run_number }}
           body: |
             Automated build from fxfall/ZWRT source (upstream or last firmware release snapshot)
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
