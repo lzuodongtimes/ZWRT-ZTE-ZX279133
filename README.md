@@ -47,7 +47,7 @@
 | `zte_f7615uv3b` | ZXHN F7615UV3b | 🔶 测试 / 实机验证中 |
 | `zte_g7615` | ZXHN G7615 | ⚠️ 测试 / 未实机验证；暂仅出 initramfs.itb |
 | `zte_f7615mv3` | ZXHN F7615MV3 | ⚠️ 测试机型 / 未实机验证；暂仅出 initramfs.itb（全闪存只读保护，待核验 SPI-NAND 与 U-Boot） |
-| `zte_g7615v2` | ZXHN G7615V2 | ⚠️ 测试 / 未实机验证 |
+| `zte_f7615v2` | ZXHN G7615V2 | ⚠️ 测试 / 未实机验证 |
 | `zte_f7015uv3b` | ZXHN F7015UV3b | ⚠️ 测试 / 未实机验证 |
 | `skyworth_sk-d849n-cu` | SKYWORTH SK-D849N CU | ⚠️ 测试 / 未实机验证 |
 | `zte_zxslc-sr1010` | ZXSLC SR1010 | 上游未标注真机验证结论（定义齐备、纳入编译） |
@@ -70,7 +70,7 @@
 ## 编译与发布规则
 
 - 见 workflow `.github/workflows/build.yml`。
-- **源码随固件发布**：每次编译产出的 Release（标签前缀 `zwrt-v`）同时附带固件与源码快照 `zwrt-src.tar.gz`。不设独立源码镜像 Release。
+- **源码随固件发布**：每次编译产出的 Release（标签格式 `zwrt-<构建日期>-<上游commit短哈希>`，如 `zwrt-2026.12.18-7ed52d73`）同时附带固件与源码快照 `zwrt-src.tar.gz`。不设独立源码镜像 Release。
 - **上游不可达时**：从上一个固件 Release 取回源码快照继续编译，保证作者删库后仍可自行构建。
 - **有更新才编译**：与上次固件 Release 正文记录的 `upstream_sha` 比对，未变则跳过本轮。
 - **手动触发**：可在 Actions 页面 Run workflow。
@@ -78,4 +78,4 @@
 ## 相关链接
 
 - 上游源码：`fxfall/ZWRT`（分支 `next`）
-- 本仓库 Release：`zwrt-v*`
+- 本仓库 Release：`zwrt-<日期>-<短哈希>*`
