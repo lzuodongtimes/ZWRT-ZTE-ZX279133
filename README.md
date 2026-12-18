@@ -1,9 +1,10 @@
 # ZWRT 固件自动编译（ZTE / Skyworth / CMDC / STAR 光猫）
 
-本仓库用 GitHub Actions 定时编译两条上游源码线，面向 **ZX279133 / ZX279132** 系列 SoC 的 PON 光猫（ONU）与网关。每 6 小时巡检上游，源码有更新才编译。源码随每次固件 Release 一起发布，上游删库后仍可用最后一份源码自行编译。
+本仓库用 GitHub Actions 定时编译三条上游源码线，面向 **ZX279133 / ZX279132** 系列 SoC 的 PON 光猫（ONU）与网关。每 6 小时巡检上游，源码有更新才编译。源码随每次固件 Release 一起发布，上游删库后仍可用最后一份源码自行编译。
 
 - **第一条线**：上游 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT)（`next` 分支），workflow `.github/workflows/build.yml`，Release 前缀 `zwrt-`。
 - **第二条线**：上游 [`Heroicus/ZWRT-G100S-17N3`](https://github.com/Heroicus/ZWRT-G100S-17N3)（`main` 分支，FerroOS 铁核 / iStoreOS 25.12），workflow `.github/workflows/build-g100s.yml`，Release 前缀 `g100s-`。
+- **第三条线**：上游 [`destan19/zwrt-g100s-fcm`](https://github.com/destan19/zwrt-g100s-fcm)（`zwrt-fcm-25.12` 分支，Heroicus ZWRT-G100S 纯净基线 + FanchmWrt patch），workflow `.github/workflows/build-g100s-fcm.yml`，Release 前缀 `g100s-fcm-`。
 
 ## 第一条线：fxfall/ZWRT 支持的光猫型号
 
@@ -42,6 +43,16 @@
 | `zte_g100p-17n6` | ZTE | G100P-17N6（512M） | 上游尚未完成实机验收，先跑 RAM 过渡包验证，不要直接写闪存 |
 
 > 第二条线为**第三方镜像构建**：未使用上游官方 APK 签名私钥，产物不等同上游官方签名固件；17N6 与 17N3 即使容量相同也不能互刷。
+
+## 第三条线：destan19 FCM G100S 支持的机型
+
+基于 Heroicus ZWRT-G100S 纯净基线（ImmortalWrt 25.12.1，Linux 7.3.7）合入 FanchmWrt patch（应用过滤、上网控制、流量统计、终端管理、会话数统计、FanchmWrt 主题、harbor 文件管理等）。平台 ZX279133 + MT7993 Wi-Fi 7，单机型编译。
+
+| 内部代号（device） | 厂商 | 型号与布局 | 备注 |
+| --- | --- | --- | --- |
+| `zte_g100s-17n3` | ZTE | G100S-17N3（兼容 G100P-17N3） | 464M 可用单区；本线上游仅定义此 G100 profile |
+
+> 第三条线同为**第三方镜像构建**：未使用上游官方签名私钥，产物不等同上游官方签名固件。
 
 ## 测试状态
 
@@ -86,14 +97,16 @@
 
 - **第一条线**：见 workflow `.github/workflows/build.yml`，标签格式 `zwrt-<构建日期>-<上游commit短哈希>`，源码快照 `zwrt-src.tar.gz`。
 - **第二条线**：见 workflow `.github/workflows/build-g100s.yml`，标签格式 `g100s-<构建日期>-<上游commit短哈希>`，源码快照 `g100s-src.tar.gz`。
+- **第三条线**：见 workflow `.github/workflows/build-g100s-fcm.yml`，标签格式 `g100s-fcm-<构建日期>-<上游commit短哈希>`，源码快照 `g100s-fcm-src.tar.gz`。
 - **源码随固件发布**：每次编译产出的 Release 同时附带固件与源码快照，不设独立源码镜像 Release。
 - **上游不可达时**：从上一个固件 Release 取回本发布线的源码快照继续编译，保证作者删库后仍可自行构建。
 - **有更新才编译**：定时运行时与上次本发布线 Release 正文记录的上游 SHA 比对，未变则跳过；手动 / 推送触发强制编译。
-- **发布线隔离**：两条线只读取各自前缀（`zwrt-` / `g100s-`）的 Release，互不串读 SHA。
+- **发布线隔离**：三条线只读取各自前缀（`zwrt-` / `g100s-` / `g100s-fcm-`）的 Release，互不串读 SHA。
 - **手动触发**：可在 Actions 页面 Run workflow。
 
 ## 相关链接
 
 - 第一条线上游源码：`fxfall/ZWRT`（分支 `next`）
 - 第二条线上游源码：`Heroicus/ZWRT-G100S-17N3`（分支 `main`）
-- 本仓库 Release：`zwrt-<日期>-<短哈希>*` 与 `g100s-<日期>-<短哈希>*`
+- 第三条线上游源码：`destan19/zwrt-g100s-fcm`（分支 `zwrt-fcm-25.12`）
+- 本仓库 Release：`zwrt-<日期>-<短哈希>*`、`g100s-<日期>-<短哈希>*` 与 `g100s-fcm-<日期>-<短哈希>*`
