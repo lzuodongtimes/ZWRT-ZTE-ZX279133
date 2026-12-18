@@ -326,9 +326,8 @@ jobs:
       - name: Collect release files
         run: |
           mkdir -p final-release
-          for f in all-artifacts/*
+          find all-artifacts -type f -print0 | while IFS= read -r -d '' f
           do
-            [ -f "$f" ] || continue
             cp "$f" "final-release/$(basename "$f")"
           done
           echo "firmware files: $(find final-release -type f | wc -l)"
