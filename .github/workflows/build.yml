@@ -152,8 +152,8 @@ jobs:
                       name, body = m.group(1), m.group(2)
                       if "DEVICE_MODEL" in body:
                           found[name] = True
-                  for name in sorted(found):
-                      print(name)
+          for name in sorted(found):
+              print(name)
           PY
 
           DEVICE_LIST=$(cat /tmp/devices.txt | jq -R -s -c 'split("\n") | map(select(length > 0))')
