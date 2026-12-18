@@ -1,8 +1,11 @@
 # ZWRT 固件自动编译（ZTE / Skyworth / CMDC / STAR 光猫）
 
-本仓库用 GitHub Actions 定时编译上游 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT)（`next` 分支），面向 **ZX279133 / ZX279132** 系列 SoC 的 PON 光猫（ONU）与网关。每 6 小时巡检上游，源码有更新才编译。源码随每次固件 Release 一起发布，上游删库后仍可用最后一份源码自行编译。
+本仓库用 GitHub Actions 定时编译两条上游源码线，面向 **ZX279133 / ZX279132** 系列 SoC 的 PON 光猫（ONU）与网关。每 6 小时巡检上游，源码有更新才编译。源码随每次固件 Release 一起发布，上游删库后仍可用最后一份源码自行编译。
 
-## 支持的光猫型号
+- **第一条线**：上游 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT)（`next` 分支），workflow `.github/workflows/build.yml`，Release 前缀 `zwrt-`。
+- **第二条线**：上游 [`Heroicus/ZWRT-G100S-17N3`](https://github.com/Heroicus/ZWRT-G100S-17N3)（`main` 分支，FerroOS 铁核 / iStoreOS 25.12），workflow `.github/workflows/build-g100s.yml`，Release 前缀 `g100s-`。
+
+## 第一条线：fxfall/ZWRT 支持的光猫型号
 
 共 **17 款**，全部来自上游 `target/linux/zte/image/` 下 `TARGET_DEVICES +=` 的实际机型定义。
 
@@ -28,6 +31,18 @@
 
 > 说明：`zte_zxslc-sr1010` 与 `-max` 是同一型号 ZXSLC SR1010 的两种 flash 布局，不是两台不同设备。前 15 款为 PON 光猫，后 2 款为不带 PON 的交换路由机型。
 
+## 第二条线：Heroicus FerroOS G100S 支持的机型
+
+单内核多 profile 一次编译三版型，平台 ZX279133 + MT7993 Wi-Fi 7。
+
+| 内部代号（device） | 厂商 | 型号与布局 | 备注 |
+| --- | --- | --- | --- |
+| `zte_g100s-17n3` | ZTE | G100S-17N3 / 512M G100P-17N3 | 464M 可用单区，compat 2.0 |
+| `zte_g100p-17n3-256m` | ZTE | 256M 闪存版 G100P-17N3 | 213M 可用单区，compat 1.0 |
+| `zte_g100p-17n6` | ZTE | G100P-17N6（512M） | 上游尚未完成实机验收，先跑 RAM 过渡包验证，不要直接写闪存 |
+
+> 第二条线为**第三方镜像构建**：未使用上游官方 APK 签名私钥，产物不等同上游官方签名固件；17N6 与 17N3 即使容量相同也不能互刷。
+
 ## 测试状态
 
 "测试"分两层，含义不同，请分开看：
@@ -35,7 +50,7 @@
 1. **上游源码标注的硬件验证**——作者本人在真机上验证过、写进机型注释的状态。
 2. **本仓库 CI 编译验证**——本流水线能否把该机型编译出固件（不等于真机可用）。
 
-### 上游源码标注的硬件验证状态
+### 上游源码标注的硬件验证状态（第一条线）
 
 以下状态来自上游 `fxfall/ZWRT` 的 README 与机型注释，是作者对每款设备真机验证情况的原始标注，本仓库不另行判断。
 
@@ -69,13 +84,16 @@
 
 ## 编译与发布规则
 
-- 见 workflow `.github/workflows/build.yml`。
-- **源码随固件发布**：每次编译产出的 Release（标签格式 `zwrt-<构建日期>-<上游commit短哈希>`，如 `zwrt-2026.12.18-7ed52d73`）同时附带固件与源码快照 `zwrt-src.tar.gz`。不设独立源码镜像 Release。
-- **上游不可达时**：从上一个固件 Release 取回源码快照继续编译，保证作者删库后仍可自行构建。
-- **有更新才编译**：与上次固件 Release 正文记录的 `upstream_sha` 比对，未变则跳过本轮。
+- **第一条线**：见 workflow `.github/workflows/build.yml`，标签格式 `zwrt-<构建日期>-<上游commit短哈希>`，源码快照 `zwrt-src.tar.gz`。
+- **第二条线**：见 workflow `.github/workflows/build-g100s.yml`，标签格式 `g100s-<构建日期>-<上游commit短哈希>`，源码快照 `g100s-src.tar.gz`。
+- **源码随固件发布**：每次编译产出的 Release 同时附带固件与源码快照，不设独立源码镜像 Release。
+- **上游不可达时**：从上一个固件 Release 取回本发布线的源码快照继续编译，保证作者删库后仍可自行构建。
+- **有更新才编译**：定时运行时与上次本发布线 Release 正文记录的上游 SHA 比对，未变则跳过；手动 / 推送触发强制编译。
+- **发布线隔离**：两条线只读取各自前缀（`zwrt-` / `g100s-`）的 Release，互不串读 SHA。
 - **手动触发**：可在 Actions 页面 Run workflow。
 
 ## 相关链接
 
-- 上游源码：`fxfall/ZWRT`（分支 `next`）
-- 本仓库 Release：`zwrt-<日期>-<短哈希>*`
+- 第一条线上游源码：`fxfall/ZWRT`（分支 `next`）
+- 第二条线上游源码：`Heroicus/ZWRT-G100S-17N3`（分支 `main`）
+- 本仓库 Release：`zwrt-<日期>-<短哈希>*` 与 `g100s-<日期>-<短哈希>*`
