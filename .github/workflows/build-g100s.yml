@@ -1,0 +1,363 @@
+name: 【G100S 镜像】Heroicus FerroOS 全固件编译（ZX279133 / MT7993）
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-g100s.yml'
+  schedule:
+    - cron: '30 */6 * * *'
+
+permissions:
+  contents: write
+
+env:
+  REPO: ${{ github.repository }}
+  UPSTREAM_URL: https://github.com/Heroicus/ZWRT-G100S-17N3.git
+  UPSTREAM_BRANCH: main
+  FW_TAG_PREFIX: g100s-
+  SRC_ASSET: g100s-src.tar.gz
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    outputs:
+      state: ${{ steps.check.outputs.state }}
+      should_build: ${{ steps.check.outputs.should_build }}
+      heroicus_sha: ${{ steps.check.outputs.heroicus_sha }}
+      heroicus_short_sha: ${{ steps.check.outputs.heroicus_short_sha }}
+      build_date: ${{ steps.check.outputs.build_date }}
+      source_mode: ${{ steps.check.outputs.source_mode }}
+    steps:
+      - name: Probe upstream; fall back to last firmware release source
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FW_TAG_PREFIX: ${{ env.FW_TAG_PREFIX }}
+        run: |
+          set -euo pipefail
+          fetch_head() {
+            local u="$1" b="$2" v=""
+            for _ in 1 2 3
+            do
+              v=$(git ls-remote "$u" "refs/heads/$b" 2>/dev/null | awk '{print $1}' || true)
+              if [ ${#v} -eq 40 ] && [ -z "$(printf %s "$v" | tr -d '0-9a-f')" ]
+              then
+                printf %s "$v"; return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          # 只认本发布线前缀的 Release，避免与 fxfall/ZWRT 发布线互相串读 SHA
+          list_line_releases() {
+            gh api "repos/$REPO/releases?per_page=100" --jq '[ .[] | select(.tag_name | startswith("'"$FW_TAG_PREFIX"'")) ] | sort_by(.created_at) | reverse | .[0] // empty' 2>/dev/null
+          }
+
+          SOURCE_MODE=upstream
+          if SRC_SHA=$(fetch_head "$UPSTREAM_URL" "$UPSTREAM_BRANCH")
+          then
+            echo "Latest Heroicus/ZWRT-G100S-17N3 $UPSTREAM_BRANCH HEAD: $SRC_SHA"
+          else
+            echo "::warning::上游不可达（含删库/网络中断），改用本仓库最后一份 G100S 源码快照"
+            SOURCE_MODE=mirror
+            SRC_SHA=""
+            REL_READ_FAILED=0
+            if ! LINE_REL=$(list_line_releases)
+            then
+              REL_READ_FAILED=1
+              LINE_REL=""
+            fi
+            if [ "$REL_READ_FAILED" = "0" ] && [ -n "$LINE_REL" ]
+            then
+              LAST_BODY=$(printf '%s' "$LINE_REL" | jq -r '.body // ""')
+              SRC_SHA=$(printf '%s' "$LAST_BODY" | grep -oE 'heroicus_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            fi
+            if [ ${#SRC_SHA:-0} -ne 40 ]
+            then
+              echo "上游不可达且没有可用的 G100S 源码快照，冻结本轮，保留最后固件版本。"
+              echo "state=frozen" >> "$GITHUB_OUTPUT"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "source_mode=none" >> "$GITHUB_OUTPUT"
+              echo "heroicus_sha=" >> "$GITHUB_OUTPUT"
+              echo "heroicus_short_sha=" >> "$GITHUB_OUTPUT"
+              echo "build_date=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Last G100S release SHA (fallback): $SRC_SHA"
+          fi
+
+          SHORT_SHA="${SRC_SHA:0:8}"
+          BUILD_DATE="$(date -u +%Y.%m.%d)"
+          echo "state=active" >> "$GITHUB_OUTPUT"
+          echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
+          echo "heroicus_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+          echo "heroicus_short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
+
+          # 取本发布线最新一条 Release 正文里记录的 heroicus_sha
+          LAST_BUILT=""
+          REL_READ_FAILED=0
+          if ! LINE_REL=$(list_line_releases)
+          then
+            REL_READ_FAILED=1
+            LINE_REL=""
+          fi
+          if [ "$REL_READ_FAILED" = "0" ] && [ -n "$LINE_REL" ]
+          then
+            LAST_BODY=$(printf '%s' "$LINE_REL" | jq -r '.body // ""')
+            LAST_BUILT=$(printf '%s' "$LAST_BODY" | grep -oE 'heroicus_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+          fi
+          echo "Last G100S build from: ${LAST_BUILT:-none}"
+
+          # 手动/推送触发强制编；定时触发按源码 SHA 比对：同一源码已编过则跳过
+          if [ "${{ github.event_name }}" != "schedule" ]
+          then
+            SHOULD_BUILD="true"
+          elif [ "$REL_READ_FAILED" = "1" ]
+          then
+            echo "::warning::读取历史 Release 失败，本轮定时运行保守跳过，等待下次巡检。"
+            SHOULD_BUILD="false"
+          elif [ -z "$LAST_BUILT" ]
+          then
+            SHOULD_BUILD="true"
+          elif [ "$SRC_SHA" = "$LAST_BUILT" ]
+          then
+            SHOULD_BUILD="false"
+          else
+            SHOULD_BUILD="true"
+          fi
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+          if [ "$SHOULD_BUILD" != "true" ]
+          then
+            echo "该源码版本已编过固件，跳过本轮编译。"
+            exit 0
+          fi
+
+  prepare-source:
+    needs: check-upstream
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Prepare source snapshot (from upstream or last firmware release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_MODE: ${{ needs.check-upstream.outputs.source_mode }}
+          UPSTREAM_URL: ${{ env.UPSTREAM_URL }}
+          UPSTREAM_BRANCH: ${{ env.UPSTREAM_BRANCH }}
+          SRC_ASSET: ${{ env.SRC_ASSET }}
+          FW_TAG_PREFIX: ${{ env.FW_TAG_PREFIX }}
+        run: |
+          set -euo pipefail
+          if [ "$SOURCE_MODE" = "upstream" ]
+          then
+            rm -rf /tmp/mirror-src
+            git clone --depth=1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/mirror-src
+            SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+            tar -czf "$SRC_ASSET" -C /tmp mirror-src
+            echo "upstream snapshot: $SNAP_SHA"
+          else
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[ .[] | select(.tag_name | startswith("'"$FW_TAG_PREFIX"'")) ] | sort_by(.created_at) | reverse | .[0].tag_name // ""' 2>/dev/null)
+            echo "upstream unavailable; reuse source from $LAST_TAG"
+            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
+          fi
+          test -s "$SRC_ASSET"
+          ls -lh "$SRC_ASSET"
+          rm -rf /tmp/mirror-src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-snapshot-g100s
+          path: g100s-src.tar.gz
+          if-no-files-found: error
+
+  build:
+    needs: [check-upstream, prepare-source]
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout (for workspace)
+        uses: actions/checkout@v4
+
+      - name: Free up disk space before build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/pipx /usr/share/swift /usr/share/miniconda /root/.cache /tmp/* /var/tmp/* 2>/dev/null || true
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+          docker system prune -af --volumes 2>/dev/null || true
+          FREE_GB=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          echo "Free on /: ${FREE_GB}G"
+          if [ "${FREE_GB:-0}" -lt 20 ]
+          then
+            sudo rm -rf /usr/local/go /usr/local/.ghcup /opt/microsoft /usr/local/share/powershell 2>/dev/null || true
+            sudo apt-get clean
+          fi
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext git gnutls-dev gperf haveged help2man intltool kmod libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm mkisofs ninja-build openssl p7zip p7zip-full patch pkgconf python3 python3-nacl libjson-c-dev python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip wget xmlto xxd xz-utils zlib1g-dev zstd
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Install Go bootstrap SDK
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.6'
+          cache: false
+
+      - name: Ensure Rust musl target (zte-core 离线编译)
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-unknown-linux-musl
+          cargo --version
+
+      - name: Download source snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot-g100s
+          path: source-dl
+
+      - name: Extract source snapshot
+        env:
+          SRC_ASSET: ${{ env.SRC_ASSET }}
+        run: |
+          set -euo pipefail
+          tar -xzf "source-dl/$SRC_ASSET" -C /tmp
+          mv /tmp/mirror-src /tmp/g100s
+          rm -rf source-dl
+          git -C /tmp/g100s tag -f v0.0.0-build 2>/dev/null || true
+          echo "source rev: $(git -C /tmp/g100s describe --tags --always 2>/dev/null || echo unknown)"
+
+      - name: Update and install feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd /tmp/g100s
+          git config --global http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          feeds_ok=0
+          for i in 1 2 3
+          do
+            if ./scripts/feeds update -a
+            then
+              feeds_ok=1; break
+            fi
+            echo "feeds update 第 $i 次失败，清理残留后重试"
+            rm -rf feeds package/feeds 2>/dev/null || true
+            sleep 10
+          done
+          [ "$feeds_ok" = 1 ] || { echo "feeds update 连续 3 次失败，中止"; exit 1; }
+          ./scripts/feeds install -a
+
+      - name: Apply upstream patches and configure three-board multi-profile
+        run: |
+          set -euo pipefail
+          cd /tmp/g100s
+          python3 -B scripts/zwrt/prepare-ksmbd.py --root "$PWD"
+          tools/g100s-17n3/prepare-cpufreq.sh
+          tools/g100s-17n3/prepare-luci-wireless.sh
+          tools/g100s-17n3/prepare-luci-theme.sh
+          tools/g100s-17n3/prepare-ttyd.sh
+
+          go_root=$(go env GOROOT)
+          test -x "$go_root/bin/go"
+          echo 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="'"$go_root"'"' > "$RUNNER_TEMP/go.config"
+          tools/g100s-17n3/prepare-dual-profile.sh "$RUNNER_TEMP/g100.config" "$RUNNER_TEMP/go.config"
+          cp "$RUNNER_TEMP/g100.config" .config
+          make defconfig
+
+          for dev in zte_g100s-17n3 zte_g100p-17n3-256m zte_g100p-17n6
+          do
+            grep -Fxq "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config || { echo "::error::机型 $dev 未生效"; exit 1; }
+          done
+          grep -Fxq "CONFIG_TARGET_MULTI_PROFILE=y" .config || { echo "::error::缺少多 profile 配置"; exit 1; }
+
+      - name: Download sources, compile and collect firmware
+        run: |
+          set -euo pipefail
+          cd /tmp/g100s
+          make download -j8
+          find dl -size -1024c -print0 | xargs -0 -r rm -f
+
+          jobs=$(nproc)
+          if (( jobs > 4 )); then jobs=4; fi
+          ram_jobs=$(awk '/^MemTotal:/ {print int($2 / 2200000)}' /proc/meminfo)
+          if (( jobs > ram_jobs )); then jobs=$ram_jobs; fi
+          if (( jobs < 1 )); then jobs=1; fi
+          make -j"$jobs" || make -j1 V=s
+
+          OUT="${{ github.workspace }}/release-files"
+          mkdir -p "$OUT"
+          find bin/targets/zte/zx279133 -type f | while read -r f
+          do
+            case "$f" in
+              *.bin|*.itb|*.img|*.manifest|*sha256sums) cp "$f" "$OUT/" ;;
+            esac
+          done
+          echo "== collected firmware =="
+          ls -la "$OUT"
+          [ "$(find "$OUT" -type f | wc -l)" -gt 0 ] || { echo "::error::没有任何固件产物，拒绝发布"; exit 1; }
+
+          rm -rf build_dir/ staging_dir/ logs/ bin/ dl/ tmp/ .config.old 2>/dev/null || true
+          rm -rf /tmp/g100s 2>/dev/null || true
+          df -h
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: g100s-firmware
+          path: release-files/*
+          if-no-files-found: warn
+
+  release:
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+
+      - name: Collect release files
+        run: |
+          mkdir -p final-release
+          for f in all-artifacts/*
+          do
+            [ -f "$f" ] || continue
+            cp "$f" "final-release/$(basename "$f")"
+          done
+          echo "firmware files: $(find final-release -type f | wc -l)"
+          ls -la final-release | head -40
+          [ "$(find final-release -type f | wc -l)" -gt 0 ] || { echo "::error::没有任何固件产物，拒绝发布空 release"; exit 1; }
+
+      - name: Attach source snapshot to release
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot-g100s
+          path: final-release
+
+      - name: Publish release with source
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.FW_TAG_PREFIX }}${{ needs.check-upstream.outputs.build_date }}-${{ needs.check-upstream.outputs.heroicus_short_sha }}
+          name: FerroOS G100S 镜像构建 ${{ needs.check-upstream.outputs.build_date }} (${{ needs.check-upstream.outputs.heroicus_short_sha }})
+          body: |
+            镜像自动编译自 Heroicus/ZWRT-G100S-17N3（main 分支），源码快照随本 Release 留存；上游删库后可凭快照继续编译。
+
+            heroicus_sha: ${{ needs.check-upstream.outputs.heroicus_sha }}
+            source_mode: ${{ needs.check-upstream.outputs.source_mode }}
+            source_asset: ${{ env.SRC_ASSET }}
+
+            说明：第三方镜像构建，未使用上游官方 APK 签名私钥，产物不等同上游官方签名固件。
+          files: final-release/*
+          fail_on_unmatched_files: false
+
+      - name: Clean release staging directories
+        if: always()
+        run: |
+          rm -rf all-artifacts final-release || true
