@@ -152,21 +152,59 @@ jobs:
           FW_TAG_PREFIX: ${{ env.FW_TAG_PREFIX }}
         run: |
           set -euo pipefail
+
+          # 校验源码快照是否是完整 OpenWrt 源码树，而不是空壳/shallow 残缺 clone
+          valid_snapshot() {
+            local d="$1"
+            [ -f "$d/scripts/feeds" ] && [ -f "$d/Makefile" ] && [ -f "$d/feeds.conf.default" ] \
+              && [ "$(find "$d" -type f | wc -l)" -gt 500 ]
+          }
+          fallback_to_last_release() {
+            local LAST_TAG
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[ .[] | select(.tag_name | startswith("'"$FW_TAG_PREFIX"'")) ] | sort_by(.created_at) | reverse | .[0].tag_name // ""' 2>/dev/null)
+            echo "::warning::上游 clone 不完整，改用本发布线上次固件 release 的源码快照：$LAST_TAG"
+            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
+            mkdir -p /tmp/verify-src && rm -rf /tmp/verify-src/*
+            tar -xzf "$SRC_ASSET" -C /tmp/verify-src
+            local root
+            root=$(find /tmp/verify-src -mindepth 1 -maxdepth 1 -type d | head -n1)
+            valid_snapshot "$root" || { echo "::error::上次 release 的源码快照也不完整，中止"; exit 1; }
+          }
+
           if [ "$SOURCE_MODE" = "upstream" ]
           then
-            rm -rf /tmp/mirror-src
-            git clone --depth=1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/mirror-src
-            SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
-            tar -czf "$SRC_ASSET" -C /tmp mirror-src
-            echo "upstream snapshot: $SNAP_SHA"
+            OK=0
+            for attempt in 1 2 3
+            do
+              rm -rf /tmp/mirror-src
+              # 不用 --depth=1：完整 clone 避免拿到空壳；失败/残缺则重试
+              if git clone -b "$UPSTREAM_BRANCH" "$UPSTREAM_URL" /tmp/mirror-src \
+                 && valid_snapshot /tmp/mirror-src
+              then
+                OK=1
+                break
+              fi
+              echo "上游 clone 第 $attempt 次不完整，清理后重试"
+              rm -rf /tmp/mirror-src
+              sleep 5
+            done
+            if [ "$OK" = "1" ]
+            then
+              SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+              tar -czf "$SRC_ASSET" -C /tmp mirror-src
+              echo "upstream snapshot: $SNAP_SHA"
+            else
+              fallback_to_last_release
+            fi
           else
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[ .[] | select(.tag_name | startswith("'"$FW_TAG_PREFIX"'")) ] | sort_by(.created_at) | reverse | .[0].tag_name // ""' 2>/dev/null)
-            echo "upstream unavailable; reuse source from $LAST_TAG"
-            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
+            fallback_to_last_release
           fi
           test -s "$SRC_ASSET"
+          SZ=$(stat -c%s "$SRC_ASSET" || echo 0)
+          echo "源码包大小: $SZ bytes"
+          [ "$SZ" -gt 1000000 ] || { echo "::error::源码包小于 1MB，疑似空壳，中止"; exit 1; }
           ls -lh "$SRC_ASSET"
-          rm -rf /tmp/mirror-src
+          rm -rf /tmp/mirror-src /tmp/verify-src
       - uses: actions/upload-artifact@v4
         with:
           name: source-snapshot-g100s
@@ -315,7 +353,8 @@ jobs:
 
   release:
     needs: [check-upstream, build]
-    if: always() && needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true'
+    # 只有 build 成功才发布；build 失败绝不发空壳 release
+    if: needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Download all firmware artifacts
@@ -330,9 +369,12 @@ jobs:
           do
             cp "$f" "final-release/$(basename "$f")"
           done
-          echo "firmware files: $(find final-release -type f | wc -l)"
+          echo "collected files: $(find final-release -type f | wc -l)"
           ls -la final-release | head -40
-          [ "$(find final-release -type f | wc -l)" -gt 0 ] || { echo "::error::没有任何固件产物，拒绝发布空 release"; exit 1; }
+          # 只认真正的固件文件，源码包/yml/清单不算数，防止发布只有源码的空壳 release
+          FW_COUNT=$(find final-release -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.img' \) | wc -l)
+          echo "firmware files: $FW_COUNT"
+          [ "$FW_COUNT" -gt 0 ] || { echo "::error::没有任何固件产物（bin/itb/img），拒绝发布空 release"; exit 1; }
 
       - name: Attach source snapshot to release
         uses: actions/download-artifact@v4
