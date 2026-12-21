@@ -23,7 +23,11 @@ from tkinter import messagebox, ttk
 import zteonu_telnet as core
 
 APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+
+# 中兴工厂模式历史上接受的「客户端 MAC」——SendInfo 载荷编码的是它，
+# 不是光猫背面那台设备的 MAC。新工具用 -m 指定即可，不必真改本机网卡。
+MGMT_MAC = "00:07:29:55:35:57"
 
 # langit7/zte_modem_tools 的默认凭据组合（label, user, pass）
 CRED_PRESETS = [
@@ -180,19 +184,25 @@ class App(tk.Tk):
         self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
         self.mac = ttk.Entry(conn, width=24)
         self.mac.grid(row=3, column=1, sticky="w")
-        self._lbl(conn, "设备 MAC（newrand）", 3, 2)
+        ttk.Button(conn, text="填入管理 MAC", command=self._fill_mgmt_mac).grid(
+            row=3, column=2, sticky="w", padx=(4, 0))
+        self._lbl(conn, "设备 MAC（newrand）", 3, 3)
         self.devmac = ttk.Entry(conn, width=24)
-        self.devmac.grid(row=3, column=3, columnspan=3, sticky="w")
-        ttk.Label(conn, text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。",
+        self.devmac.grid(row=3, column=4, columnspan=2, sticky="w")
+        ttk.Label(conn,
+                  text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
+                       "报 info error 可点「填入管理 MAC」用中兴历史通吃值 %s（无需真改本机网卡）。" % MGMT_MAC,
                   foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
 
         # 选项
         opt = ttk.LabelFrame(root, text="选项", padding=10)
         opt.pack(fill="x", pady=(0, 8))
+        # 用显式 ✓ / □ 标记，避免不同 ttk 主题把选中态画成叉号
         self.adapt = tk.BooleanVar(value=True)
-        self.chk_adapt = ttk.Checkbutton(opt, text="新固件适配模式（2024-10+，Python 核心）",
-                                         variable=self.adapt)
+        self.chk_adapt = ttk.Label(opt, text="", cursor="hand2")
         self.chk_adapt.grid(row=0, column=0, sticky="w", padx=6)
+        self.chk_adapt.bind("<Button-1>", self._toggle_adapt)
+        self._refresh_adapt()
         self._lbl(opt, "Go proof 布局", 0, 2)
         self.proof = ttk.Combobox(opt, width=10, state="readonly",
                                   values=["rerand22", "rerand34"])
@@ -249,10 +259,34 @@ class App(tk.Tk):
         self.user.delete(0, "end"); self.user.insert(0, u)
         self.passwd.delete(0, "end"); self.passwd.insert(0, p)
 
+    def _refresh_adapt(self):
+        """勾选=✓，未勾选=□；Go 核心下该选项无效但保留可见。"""
+        mark = "✓" if self.adapt.get() else "□"
+        suffix = "" if self.engine.get() == "python" else "  〔仅 Python 核心生效〕"
+        color = "#222" if self.adapt.get() else "#666"
+        if self.engine.get() != "python":
+            color = "#999"
+        self.chk_adapt.configure(
+            text="%s 新固件适配模式（2024-10+，Python 核心）%s" % (mark, suffix),
+            foreground=color)
+
+    def _toggle_adapt(self, _=None):
+        if self.engine.get() != "python":
+            self._log("[提示] 新固件适配模式只对 Python 核心生效", "cmd")
+            return
+        self.adapt.set(not self.adapt.get())
+        self._refresh_adapt()
+        self._log("[选项] 新固件适配模式：%s" % ("开启" if self.adapt.get() else "关闭"), "cmd")
+
+    def _fill_mgmt_mac(self):
+        self.mac.delete(0, "end")
+        self.mac.insert(0, MGMT_MAC)
+        self._log("[MAC] 已填入中兴管理 MAC %s（客户端 MAC / SendInfo）" % MGMT_MAC, "cmd")
+
     def _on_engine(self):
         self._refresh_go_status()
         eng = self.engine.get()
-        self.chk_adapt.configure(state="normal" if eng == "python" else "disabled")
+        self._refresh_adapt()
         self.proof.configure(state="readonly" if eng == "go" else "disabled")
         self.btn_escape.configure(state="normal" if eng == "python" else "disabled")
         self._log("[引擎] 已切换为 %s 核心" % ("Python" if eng == "python" else "Go"), "cmd")
