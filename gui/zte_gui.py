@@ -26,7 +26,7 @@ from tkinter import messagebox
 import zteonu_telnet as core
 
 APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
-VERSION = "2.1.0"
+VERSION = "3.0.0"
 LOG_FONT_SIZE = 13          # 日志字号固定，微软雅黑，够大够清楚
 LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文字体，避免 Consolas 回退宋体发虚
 
@@ -127,8 +127,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1000x820")
-        self.minsize(900, 700)
+        self.geometry("1360x860")
+        self.minsize(1180, 720)
 
         self.logq = queue.Queue()
         self.busy = False
@@ -150,16 +150,20 @@ class App(tk.Tk):
         """窗口底色设为纯白；控件颜色在 _build 里逐个写死。"""
         self.configure(bg=WHITE)
 
-    def _mkframe(self, parent, text=None):
-        """带浅色描边、白色底面的分组框（tk 原生，外观不依赖主题）。"""
-        kw = dict(bg=WHITE, bd=1, relief="groove")
-        if text:
-            kw.update(text="  " + text + "  ", fg=BLUE, font=FONT_B)
-        return tk.LabelFrame(parent, **kw)
+    def _card(self, parent, title):
+        """卡片式分组：白底 + 1px 描边 + 蓝色标题 + 分隔线（tk 原生，不依赖主题）。返回内容区。"""
+        card = tk.Frame(parent, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
+        tk.Label(card, text=title, bg=WHITE, fg=BLUE, font=FONT_B, anchor="w").pack(
+            fill="x", padx=12, pady=(9, 5))
+        tk.Frame(card, bg=LINE, height=1).pack(fill="x", padx=12)
+        body = tk.Frame(card, bg=WHITE)
+        body.pack(fill="x", padx=12, pady=9)
+        return card, body
 
-    def _lbl(self, parent, text, row, col, **kw):
-        tk.Label(parent, text=text, bg=WHITE, fg=INK, font=FONT,
-                 anchor="w").grid(row=row, column=col, sticky="w", padx=6, pady=3, **kw)
+    def _flbl(self, body, row, text):
+        """字段标签：固定宽度右对齐，保证各输入控件成列对齐。"""
+        tk.Label(body, text=text, bg=WHITE, fg=SUBINK, font=FONT,
+                 anchor="e", width=19).grid(row=row, column=0, sticky="e", padx=(0, 8), pady=3)
 
     def _entry(self, parent, width=18, show=None):
         kw = dict(width=width, bg=WHITE, fg=INK, font=FONT,
@@ -192,142 +196,142 @@ class App(tk.Tk):
         return m
 
     def _build(self):
-        root = tk.Frame(self, bg=WHITE, padx=12, pady=10)
+        root = tk.Frame(self, bg=WHITE, padx=14, pady=12)
         root.pack(fill="both", expand=True)
 
-        # 顶部：引擎选择
-        top = self._mkframe(root, "引擎（按固件批次选择）")
-        top.pack(fill="x", pady=(0, 8))
+        # 底部状态栏（先打包，保证占住底部一条，不被左右栏挤掉）
+        self.status = tk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
+                               bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w")
+        self.status.pack(side="bottom", fill="x", pady=(8, 0))
+
+        # ========== 左侧：配置面板（固定宽度） ==========
+        left = tk.Frame(root, bg=WHITE, width=520)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        left.pack_propagate(False)
+
+        # 引擎卡片
+        _, eng = self._card(left, "引擎（按固件批次选择）")
+        eng.pack(fill="x", pady=(0, 10))
         self.engine = tk.StringVar(value="python")
-        tk.Radiobutton(top, text="Python 核心（内置 · v1/v2/re_rand34）",
+        tk.Radiobutton(eng, text="Python 核心（内置 · v1/v2/re_rand34）",
                        variable=self.engine, value="python", command=self._on_engine,
                        bg=WHITE, fg=INK, font=FONT, selectcolor=BLUE,
-                       activebackground=WHITE, anchor="w").grid(
-                           row=0, column=0, sticky="w", padx=8, pady=6)
-        tk.Radiobutton(top, text="Go 核心（外置 exe · V1/V2/V3 rerand22/34 · MIPS）",
+                       activebackground=WHITE, anchor="w").grid(row=0, column=0, sticky="w", pady=3)
+        tk.Radiobutton(eng, text="Go 核心（外置 exe · rerand22/34 · MIPS）",
                        variable=self.engine, value="go", command=self._on_engine,
                        bg=WHITE, fg=INK, font=FONT, selectcolor=BLUE,
-                       activebackground=WHITE, anchor="w").grid(
-                           row=0, column=1, sticky="w", padx=8, pady=6)
-        self.go_status = tk.Label(top, text="", bg=WHITE, fg=WARN, font=FONT_SM,
-                                  anchor="w")
-        self.go_status.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+                       activebackground=WHITE, anchor="w").grid(row=1, column=0, sticky="w", pady=3)
+        self.go_status = tk.Label(eng, text="", bg=WHITE, fg=WARN, font=FONT_SM, anchor="w")
+        self.go_status.grid(row=2, column=0, sticky="w", pady=(4, 0))
         self._refresh_go_status()
 
-        # 连接 + 凭据
-        conn = self._mkframe(root, "连接与凭据")
-        conn.pack(fill="x", pady=(0, 8))
-        self._lbl(conn, "光猫 IP", 0, 0)
-        self.ip = self._entry(conn, 18); self.ip.insert(0, "192.168.1.1")
-        self.ip.grid(row=0, column=1, sticky="w", pady=4)
-        self._lbl(conn, "HTTP 端口", 0, 2)
-        self.port = self._entry(conn, 8); self.port.insert(0, "80")
-        self.port.grid(row=0, column=3, sticky="w", pady=4)
-        self._lbl(conn, "Telnet 端口", 0, 4)
-        self.tport = self._entry(conn, 8); self.tport.insert(0, "23")
-        self.tport.grid(row=0, column=5, sticky="w", pady=4)
-
-        self._lbl(conn, "凭据预设", 1, 0)
+        # 连接与凭据卡片
+        _, conn = self._card(left, "连接与凭据")
+        conn.pack(fill="x", pady=(0, 10))
+        self._flbl(conn, 0, "光猫 IP")
+        self.ip = self._entry(conn, 20); self.ip.insert(0, "192.168.1.1")
+        self.ip.grid(row=0, column=1, sticky="w", pady=3)
+        self._flbl(conn, 1, "HTTP 端口")
+        self.port = self._entry(conn, 10); self.port.insert(0, "80")
+        self.port.grid(row=1, column=1, sticky="w", pady=3)
+        self._flbl(conn, 2, "Telnet 端口")
+        self.tport = self._entry(conn, 10); self.tport.insert(0, "23")
+        self.tport.grid(row=2, column=1, sticky="w", pady=3)
+        self._flbl(conn, 3, "凭据预设")
         self.preset_var = tk.StringVar(value=CRED_PRESETS[0][0])
         self.preset = self._dropdown(conn, self.preset_var,
-                                     [p[0] for p in CRED_PRESETS], 30)
-        self.preset.grid(row=1, column=1, columnspan=3, sticky="w", pady=4)
+                                     [p[0] for p in CRED_PRESETS], 27)
+        self.preset.grid(row=3, column=1, columnspan=2, sticky="w", pady=3)
         self.preset_var.trace_add("write", self._on_preset)
-        self._lbl(conn, "用户名", 2, 0)
-        self.user = self._entry(conn, 24); self.user.insert(0, "CMCCAdmin")
-        self.user.grid(row=2, column=1, sticky="w", pady=4)
-        self._lbl(conn, "密码", 2, 2)
-        self.passwd = self._entry(conn, 24, show="*"); self.passwd.insert(0, "aDm8H%MdA")
-        self.passwd.grid(row=2, column=3, columnspan=3, sticky="w", pady=4)
-
-        self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
-        self.mac = self._entry(conn, 24)
-        self.mac.grid(row=3, column=1, sticky="w", pady=4)
+        self._flbl(conn, 4, "用户名")
+        self.user = self._entry(conn, 22); self.user.insert(0, "CMCCAdmin")
+        self.user.grid(row=4, column=1, sticky="w", pady=3)
+        self._flbl(conn, 5, "密码")
+        self.passwd = self._entry(conn, 22, show="*"); self.passwd.insert(0, "aDm8H%MdA")
+        self.passwd.grid(row=5, column=1, sticky="w", pady=3)
+        self._flbl(conn, 6, "客户端 MAC")
+        self.mac = self._entry(conn, 22)
+        self.mac.grid(row=6, column=1, sticky="w", pady=3)
         self.btn_mgmt = self._button(conn, "□ 启用管理 MAC", self._toggle_mgmt_mac)
-        self.btn_mgmt.grid(row=3, column=2, sticky="w", padx=(6, 0), pady=4)
-        self._lbl(conn, "设备 MAC（newrand）", 3, 3)
-        self.devmac = self._entry(conn, 24)
-        self.devmac.grid(row=3, column=4, columnspan=2, sticky="w", pady=4)
-        tk.Label(conn,
-                 text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
-                      "报 info error 时点「启用管理 MAC」自动填入并锁定中兴通吃值 %s"
-                      "（开/关一键切换，无需真改本机网卡）。" % MGMT_MAC,
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left").grid(
-                     row=4, column=0, columnspan=6, sticky="w", padx=6, pady=(2, 4))
-        tk.Label(conn,
-                 text="✓ Telnet 账号：固化后固定为  root / Zte521　｜　①开临时 Telnet 拿到的是随机账号，成功后打印在下方实时日志",
-                 bg=WHITE, fg=BLUE, font=FONT_B, anchor="w").grid(
-                     row=5, column=0, columnspan=6, sticky="w", padx=6, pady=2)
-        tk.Label(conn,
-                 text="（上方「用户名/密码」是 Web 工厂模式登录用的超管账号，与 Telnet 账号不是一回事。）",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w").grid(
-                     row=6, column=0, columnspan=6, sticky="w", padx=6, pady=(0, 4))
+        self.btn_mgmt.grid(row=6, column=2, sticky="w", padx=(8, 0), pady=3)
+        self._flbl(conn, 7, "设备 MAC")
+        self.devmac = self._entry(conn, 22)
+        self.devmac.grid(row=7, column=1, sticky="w", pady=3)
+        tk.Label(conn, text="客户端 MAC 留空自动探测；报 info error 点「启用管理 MAC」填入通吃值 %s（无需真改网卡）。" % MGMT_MAC,
+                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left", wraplength=480).grid(
+                     row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        tk.Label(conn, text="✓ 固化后 Telnet 账号固定为 root / Zte521；①的随机账号见右侧日志。",
+                 bg=WHITE, fg=BLUE, font=FONT_SM, anchor="w", wraplength=480).grid(
+                     row=9, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        tk.Label(conn, text="上方「用户名/密码」是 Web 超管账号，与 Telnet 账号不是一回事。",
+                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", wraplength=480).grid(
+                     row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
-        # 选项
-        opt = self._mkframe(root, "选项")
-        opt.pack(fill="x", pady=(0, 8))
-        # 用显式 ✓ / □ 标记，避免不同主题把选中态画成叉号
+        # 选项卡片
+        _, opt = self._card(left, "选项")
+        opt.pack(fill="x", pady=(0, 10))
         self.adapt = tk.BooleanVar(value=True)
-        self.chk_adapt = tk.Label(opt, text="", bg=WHITE, font=FONT,
-                                  anchor="w", cursor="hand2")
-        self.chk_adapt.grid(row=0, column=0, sticky="w", padx=8, pady=6)
+        self.chk_adapt = tk.Label(opt, text="", bg=WHITE, font=FONT, anchor="w", cursor="hand2")
+        self.chk_adapt.grid(row=0, column=0, sticky="w", pady=3)
         self.chk_adapt.bind("<Button-1>", self._toggle_adapt)
         self._refresh_adapt()
-        self._lbl(opt, "Go proof 布局", 0, 1)
+        self._flbl(opt, 1, "Go proof")
         self.proof_var = tk.StringVar(value="rerand22")
-        self.proof = self._dropdown(opt, self.proof_var, ["rerand22", "rerand34"], 10)
-        self.proof.grid(row=0, column=2, sticky="w", pady=4)
-        tk.Label(opt, text="rerand22=2024/25 固件；rerand34=2026 固件。Go 核心会先自动探测。",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w").grid(
-                     row=1, column=0, columnspan=5, sticky="w", padx=8, pady=(0, 4))
+        self.proof = self._dropdown(opt, self.proof_var, ["rerand22", "rerand34"], 12)
+        self.proof.grid(row=1, column=1, sticky="w", pady=3)
+        self._flbl(opt, 2, "临时用户名")
+        self.tmp_user = self._entry(opt, 22)
+        self.tmp_user.grid(row=2, column=1, sticky="w", pady=3)
+        self._flbl(opt, 3, "临时密码")
+        self.tmp_pass = self._entry(opt, 22, show="*")
+        self.tmp_pass.grid(row=3, column=1, sticky="w", pady=3)
+        tk.Label(opt, text="②失败时报 401/连接被拒时：填①当时拿到的临时账号，点④直接固化，别反复重试。",
+                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left", wraplength=480).grid(
+                     row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        self._lbl(opt, "已有临时账号（②失败时改用）", 2, 0)
-        self._lbl(opt, "用户名", 2, 1)
-        self.tmp_user = self._entry(opt, 18)
-        self.tmp_user.grid(row=2, column=2, sticky="w", pady=4)
-        self._lbl(opt, "密码", 2, 3)
-        self.tmp_pass = self._entry(opt, 18, show="*")
-        self.tmp_pass.grid(row=2, column=4, sticky="w", pady=4)
-        tk.Label(opt,
-                 text="工厂通道一台设备通常只能走一次；若②报 401 / 连接被拒，"
-                      "填入①当时拿到的临时账号，点④直接固化，别反复重试。",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left").grid(
-                     row=3, column=0, columnspan=5, sticky="w", padx=8, pady=(0, 4))
+        # 操作按钮卡片
+        _, act = self._card(left, "操作")
+        act.pack(fill="x")
+        self.btn_temp = self._button(act, "① 开临时 Telnet", lambda: self._run("temp"), True)
+        self.btn_solid = self._button(act, "② 固化（原地重启）", lambda: self._run("solidify"))
+        self.btn_reboot = self._button(act, "③ 固化并重启设备", lambda: self._run("solidify_reboot"))
+        self.btn_escape = self._button(act, "④ 用已有临时账号固化", lambda: self._run("solidify_login"))
+        self.btn_test = self._button(act, "自检", self._self_test)
+        self.btn_temp.grid(row=0, column=0, columnspan=2, sticky="ew", pady=3)
+        self.btn_solid.grid(row=1, column=0, columnspan=2, sticky="ew", pady=3)
+        self.btn_reboot.grid(row=2, column=0, columnspan=2, sticky="ew", pady=3)
+        self.btn_escape.grid(row=3, column=0, columnspan=2, sticky="ew", pady=3)
+        self.btn_test.grid(row=4, column=0, columnspan=2, sticky="ew", pady=3)
+        act.columnconfigure(0, weight=1); act.columnconfigure(1, weight=1)
 
-        # 操作按钮
-        btns = tk.Frame(root, bg=WHITE)
-        btns.pack(fill="x", pady=(0, 8))
-        self.btn_temp = self._button(btns, "① 开临时 Telnet", lambda: self._run("temp"), True)
-        self.btn_solid = self._button(btns, "② 固化（原地重启 telnetd）", lambda: self._run("solidify"))
-        self.btn_reboot = self._button(btns, "③ 固化并重启设备", lambda: self._run("solidify_reboot"))
-        self.btn_escape = self._button(btns, "④ 用已有临时账号固化", lambda: self._run("solidify_login"))
-        self.btn_test = self._button(btns, "自检", self._self_test)
-        self.btn_clear = self._button(btns, "清空日志", self._clear_log)
-        self.btn_copy = self._button(btns, "复制日志", self._copy_log)
-        for i, b in enumerate([self.btn_temp, self.btn_solid, self.btn_reboot,
-                               self.btn_escape, self.btn_test, self.btn_clear, self.btn_copy]):
-            b.grid(row=0, column=i, padx=(0, 6), pady=3)
+        # ========== 右侧：日志工作区（占满剩余空间） ==========
+        right = tk.Frame(root, bg=WHITE)
+        right.pack(side="right", fill="both", expand=True)
 
-        # 日志
-        logf = self._mkframe(root, "实时日志")
-        logf.pack(fill="both", expand=True)
+        # 日志工具条
+        bar = tk.Frame(right, bg=WHITE)
+        bar.pack(fill="x", pady=(0, 6))
+        tk.Label(bar, text="运行日志", bg=WHITE, fg=INK, font=FONT_B, anchor="w").pack(side="left")
+        self.btn_copy = self._button(bar, "复制日志", self._copy_log)
+        self.btn_clear = self._button(bar, "清空", self._clear_log)
+        self.btn_copy.pack(side="right", padx=(6, 0))
+        self.btn_clear.pack(side="right")
 
-        self.log = tk.Text(logf, wrap="word", height=16,
+        # 日志卡片：Text 占满整个右栏高度
+        logcard = tk.Frame(right, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
+        logcard.pack(fill="both", expand=True)
+        self.log = tk.Text(logcard, wrap="word",
                            font=(LOG_FONT_FAMILY, LOG_FONT_SIZE), bg=WHITE,
                            fg="#000000", insertbackground="#000000",
-                           highlightbackground=LINE, highlightthickness=1,
-                           borderwidth=0, selectbackground=BLUE_LT, padx=10, pady=8,
-                           spacing1=2, spacing3=2)
-        sb = tk.Scrollbar(logf, orient="vertical", command=self.log.yview,
+                           highlightbackground=WHITE, highlightthickness=0,
+                           borderwidth=0, selectbackground=BLUE_LT, padx=12, pady=10,
+                           spacing1=3, spacing3=3)
+        sb = tk.Scrollbar(logcard, orient="vertical", command=self.log.yview,
                           bg=SOFT, troughcolor=WHITE, bd=0, highlightthickness=0)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self._apply_log_tags()
-
-        self.status = tk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
-                               bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w")
-        self.status.pack(anchor="w", pady=(6, 0))
 
     def _apply_log_tags(self):
         """日志 tag 用深色 + 加粗，字号跟随基础字体。"""
