@@ -2,9 +2,13 @@ name: 【中兴光猫 Telnet GUI】Windows exe 自动编译
 
 # 独立发布线：只编 GUI，不碰 build.yml / build-g100s.yml / build-g100s-fcm.yml 三条固件线。
 # Release 前缀 gui-，与固件线隔离，互不串读。
+# 每 6 小时（UTC 0/6/12/18 点）检测上游 Go 引擎：有更新才编译，无更新跳过。
+# 手动触发、或 gui 源码 / 本 workflow 有 push 时，强制编译。
 
 on:
   workflow_dispatch: {}
+  schedule:
+    - cron: '0 */6 * * *'
   push:
     branches: [ main ]
     paths:
@@ -19,7 +23,46 @@ env:
   GO_REPO: https://github.com/Septrum101/zteOnu.git
 
 jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to build
+        id: decide
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "$GO_REPO" HEAD | awk '{print $1}')
+          SHORT=${SHA:0:8}
+          echo "upstream_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上游 Go 引擎 HEAD：$SHA"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "触发方式=${{ github.event_name }}，强制编译"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 从已有 gui- release 的 tag 里取出上次编译所用的上游短 sha
+          LAST=$(git ls-remote --tags origin 'refs/tags/gui-*' 2>/dev/null \
+                 | awk '{print $2}' | sed 's#refs/tags/##' | sed 's/\^{}//' \
+                 | grep -oE '[0-9a-f]{8}$' | sort -u | tail -1 || true)
+          echo "上次 gui- release 记录的上游短 sha：${LAST:-<无>}"
+          if [ "$SHORT" = "$LAST" ]; then
+            echo "上游未更新（$SHORT），跳过本次编译"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "检测到上游更新：${LAST:-<无>} -> $SHORT，开始编译"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-gui:
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -44,9 +87,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          SHA="${{ needs.check-upstream.outputs.upstream_sha }}"
           rm -rf /tmp/zteonu-src
           git clone --depth=1 "$GO_REPO" /tmp/zteonu-src
           cd /tmp/zteonu-src
+          git checkout -q "$SHA"
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/gui/bin/zteonu.exe" .
           ls -lh "$GITHUB_WORKSPACE/gui/bin/zteonu.exe"
 
@@ -73,37 +118,61 @@ jobs:
         working-directory: gui
         run: |
           set -euo pipefail
-          # GUI exe 在有桌面会话里启动；这里只验证文件可被识别为 PE 且非空。
           file dist/ZteTelnetGui.exe || true
           test -s dist/ZteTelnetGui.exe
 
-      - name: Prepare release assets
+      - name: Prepare release assets (exe + 本次编译的全部源码)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-gui
           cp gui/dist/ZteTelnetGui.exe "release-gui/ZteTelnetGui.exe"
           cp gui/zte_gui.py gui/zteonu_telnet.py gui/aes_ecb.py release-gui/
+          cp .github/workflows/build-gui.yml release-gui/build-gui.yml
           GO_SHA=$(git ls-remote "$GO_REPO" HEAD | awk '{print $1}')
+          SHORT=${GO_SHA:0:8}
           BUILD_DATE=$(date -u +%Y.%m.%d)
-          echo "TAG=${TAG_PREFIX}${BUILD_DATE}-${GO_SHA:0:8}" >> "$GITHUB_ENV"
+          # Go 引擎源码打包（剔除 .git）：上游删库也能还原本次编译
+          rm -rf /tmp/zteonu-src/.git
+          tar -czf "release-gui/zteonu-go-src-${SHORT}.tar.gz" -C /tmp/zteonu-src .
+          cat > release-gui/SOURCES.txt <<EOF
+ZTE Telnet GUI — 本次编译源码清单
+构建日期(UTC): $BUILD_DATE
+
+[GUI 前端]
+  zte_gui.py          本仓库 gui/，统一界面与双引擎调度
+[Python 核心]
+  zteonu_telnet.py    内置核心，源自 traceless/zte133-flash
+  aes_ecb.py          纯 Python AES-ECB，源自 traceless/zte133-flash
+[Go 引擎]
+  zteonu-go-src-${SHORT}.tar.gz   源自 Septrum101/zteOnu @ $GO_SHA
+[编译脚本]
+  build-gui.yml       本文件，云端编译全流程
+
+go_engine_sha: $GO_SHA
+说明：以上源码随每次 release 一并保存，即使上游仓库删除也可还原。
+EOF
+          echo "TAG=${TAG_PREFIX}${BUILD_DATE}-${SHORT}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
           echo "GO_SHA=$GO_SHA" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
+          ls -lh release-gui/
 
       - name: Publish GUI release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          name: ZTE Telnet GUI ${{ env.BUILD_DATE }} (${{ env.TAG_PREFIX }}${{ env.GO_SHA }})
+          name: ZTE Telnet GUI ${{ env.BUILD_DATE }} (${{ env.TAG_PREFIX }}${{ env.SHORT_SHA }})
           body: |
             ZTE 光猫工厂模式 Telnet 统一工具箱（Windows x64）
 
-            三合一：Python 核心（内置，F7005MV3 实测，v1/v2/re_rand34）+ Go 核心（V1/V2/V3 rerand22/34、MIPS）+ 多运营商凭据预设。
+            三合一：Python 核心（内置，v1/v2/re_rand34）+ Go 核心（V1/V2/V3 rerand22/34、MIPS）+ 多运营商凭据预设。
 
             - 下载 `ZteTelnetGui.exe` 直接运行，无需安装 Python / Go。
             - 2024-10 前固件优先用内置 Python 核心；2025 年后新固件可切 Go 核心，按需试 rerand22 / rerand34。
             - 仅用于你自己的设备；固化/写 flash 时严禁断电；新批次若全部失败，仍需 TTL 兜底或让卖家代开。
-            - 源码：zte_gui.py（前端）、zteonu_telnet.py（Python 核心，traceless/zte133-flash）、aes_ecb.py（纯 Python AES）。
+            - 源码随包保存：SOURCES.txt 列出本次编译的全部来源；Go 引擎源码已打包为 zteonu-go-src-*.tar.gz，上游删库也能还原。
+            - 每 6 小时自动检测上游 Go 引擎，有更新才编译；手动触发和源码 push 强制编译。
 
             go_engine_sha: ${{ env.GO_SHA }}
           files: release-gui/*

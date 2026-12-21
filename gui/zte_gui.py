@@ -4,7 +4,7 @@
 
 把三家开源实现整合到一个界面：
   * Python 核心 (traceless/zte133-flash) —— 内置，覆盖 v1 / v2(newrand) /
-    v3(re_rand34)，F7005MV3 实测，带 telnet 登录验证与固化。无需额外文件。
+    v3(re_rand34)，带 telnet 登录验证与固化。无需额外文件。
   * Go 核心 (Septrum101/zteOnu) —— 覆盖 V1 / V2 / V3(rerand22 / rerand34) /
     M(MIPS) 分支，自动探测协议、自动验证 telnet。由 CI 编译成 bin/zteonu.exe。
   * 凭据预设 (langit7/zte_modem_tools) —— 内置多组运营商默认超管账号。
@@ -145,7 +145,7 @@ class App(tk.Tk):
         top = ttk.LabelFrame(root, text="引擎（按固件批次选择）", padding=10)
         top.pack(fill="x", pady=(0, 8))
         self.engine = tk.StringVar(value="python")
-        ttk.Radiobutton(top, text="Python 核心（内置 · F7005MV3 实测 · v1/v2/re_rand34）",
+        ttk.Radiobutton(top, text="Python 核心（内置 · v1/v2/re_rand34）",
                         variable=self.engine, value="python", command=self._on_engine).grid(
                             row=0, column=0, sticky="w", padx=6)
         ttk.Radiobutton(top, text="Go 核心（外置 exe · V1/V2/V3 rerand22/34 · MIPS）",
@@ -193,6 +193,10 @@ class App(tk.Tk):
                   text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
                        "报 info error 可点「填入管理 MAC」用中兴历史通吃值 %s（无需真改本机网卡）。" % MGMT_MAC,
                   foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
+        ttk.Label(conn,
+                  text="账号说明：上方账号密码是 Web 工厂模式登录用的超管账号；"
+                       "固化后 Telnet 账号固定为 root / Zte521；①开临时 Telnet 的随机账号见实时日志。",
+                  foreground="#666").grid(row=5, column=0, columnspan=6, sticky="w", padx=6)
 
         # 选项
         opt = ttk.LabelFrame(root, text="选项", padding=10)
