@@ -126,13 +126,56 @@ class App(tk.Tk):
 
     # ---------------- 界面 ----------------
     def _style(self):
+        """现代浅色风：白底 + 蓝色主色（接近 Fluent / Material 的观感）。"""
         st = ttk.Style(self)
         try:
             st.theme_use("clam")
         except Exception:
             pass
-        st.configure("TButton", padding=5)
-        st.configure("Run.TButton", font=("Microsoft YaHei", 10, "bold"))
+
+        self.configure(bg="#FFFFFF")
+        FONT = ("Microsoft YaHei UI", 10)
+        FONT_B = ("Microsoft YaHei UI", 10, "bold")
+
+        # 个别 ttk 主题可能不认识某个选项，忽略即可，不能让界面因此打不开
+        def cfg(style, **kw):
+            try:
+                st.configure(style, **kw)
+            except tk.TclError:
+                pass
+
+        def mp(style, **kw):
+            try:
+                st.map(style, **kw)
+            except tk.TclError:
+                pass
+
+        cfg("TFrame", background="#FFFFFF")
+        cfg("TLabel", background="#FFFFFF", foreground="#202124", font=FONT)
+        cfg("TLabelframe", background="#FFFFFF", bordercolor="#DADCE0",
+            relief="solid", borderwidth=1)
+        cfg("TLabelframe.Label", background="#FFFFFF",
+            foreground="#1A73E8", font=FONT_B)
+        cfg("TButton", font=FONT, padding=(10, 5), relief="flat",
+            background="#F1F3F4", foreground="#202124", bordercolor="#DADCE0")
+        mp("TButton", background=[("active", "#E5E8EB"), ("disabled", "#F7F8FA")],
+           foreground=[("disabled", "#9AA0A6")])
+        cfg("Run.TButton", font=FONT_B, padding=(12, 6),
+            background="#2563EB", foreground="#FFFFFF", bordercolor="#2563EB")
+        mp("Run.TButton", background=[("active", "#1D4ED8"), ("disabled", "#B9C6E4")],
+           foreground=[("disabled", "#EDF0F5")])
+        cfg("TEntry", fieldbackground="#FFFFFF", foreground="#202124",
+            bordercolor="#C4C7C5", padding=(6, 4), insertcolor="#1A73E8")
+        mp("TEntry", bordercolor=[("focus", "#1A73E8")])
+        cfg("TCombobox", fieldbackground="#FFFFFF", background="#FFFFFF",
+            foreground="#202124", bordercolor="#C4C7C5", padding=(6, 4),
+            arrowcolor="#5F6368")
+        mp("TCombobox", bordercolor=[("focus", "#1A73E8")])
+        cfg("TRadiobutton", background="#FFFFFF", foreground="#202124",
+            font=FONT, indicatorcolor="#FFFFFF", selectcolor="#2563EB")
+        mp("TRadiobutton", background=[("active", "#FFFFFF")])
+        cfg("Vertical.TScrollbar", background="#F1F3F4", troughcolor="#FFFFFF",
+            bordercolor="#DADCE0", arrowcolor="#5F6368")
 
     def _lbl(self, parent, text, row, col, **kw):
         ttk.Label(parent, text=text).grid(row=row, column=col, sticky="w", padx=6, pady=3, **kw)
@@ -195,9 +238,13 @@ class App(tk.Tk):
                        "（开/关一键切换，无需真改本机网卡）。" % MGMT_MAC,
                   foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
         ttk.Label(conn,
-                  text="账号说明：上方账号密码是 Web 工厂模式登录用的超管账号；"
-                       "固化后 Telnet 账号固定为 root / Zte521；①开临时 Telnet 的随机账号见实时日志。",
-                  foreground="#666").grid(row=5, column=0, columnspan=6, sticky="w", padx=6)
+                  text="✓ Telnet 账号：固化后固定为  root / Zte521　｜　①开临时 Telnet 时拿到的是随机账号，成功后打印在下方实时日志",
+                  foreground="#1A73E8",
+                  font=("Microsoft YaHei UI", 10, "bold")).grid(
+                      row=5, column=0, columnspan=6, sticky="w", padx=6)
+        ttk.Label(conn,
+                  text="（上方「用户名/密码」是 Web 工厂模式登录用的超管账号，与 Telnet 账号不是一回事。）",
+                  foreground="#5F6368").grid(row=6, column=0, columnspan=6, sticky="w", padx=6)
 
         # 选项
         opt = ttk.LabelFrame(root, text="选项", padding=10)
@@ -217,10 +264,12 @@ class App(tk.Tk):
                   foreground="#666").grid(row=1, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
 
         self._lbl(opt, "已有临时账号（②失败时改用）", 2, 0)
+        self._lbl(opt, "用户名", 2, 1)
         self.tmp_user = ttk.Entry(opt, width=18)
-        self.tmp_user.grid(row=2, column=1, sticky="w")
+        self.tmp_user.grid(row=2, column=2, sticky="w")
+        self._lbl(opt, "密码", 2, 3)
         self.tmp_pass = ttk.Entry(opt, width=18, show="*")
-        self.tmp_pass.grid(row=2, column=3, sticky="w")
+        self.tmp_pass.grid(row=2, column=4, sticky="w")
         ttk.Label(opt,
                   text="工厂通道一台设备通常只能走一次；若②报 401 / 连接被拒，"
                        "填入①当时拿到的临时账号，点④直接固化，别反复重试。",
@@ -248,17 +297,20 @@ class App(tk.Tk):
         logf = ttk.LabelFrame(root, text="实时日志", padding=6)
         logf.pack(fill="both", expand=True)
         self.log = tk.Text(logf, wrap="word", height=18,
-                           font=("Consolas", 10), background="#f7f9fb")
+                           font=("Consolas", 10), background="#FFFFFF",
+                           foreground="#202124", insertbackground="#1A73E8",
+                           highlightbackground="#DADCE0", highlightthickness=1,
+                           borderwidth=0, selectbackground="#D3E3FD", padx=8, pady=6)
         sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.log.tag_config("err", foreground="#c0392b")
-        self.log.tag_config("ok", foreground="#1e7a34")
-        self.log.tag_config("cmd", foreground="#2d6ba3")
+        self.log.tag_config("err", foreground="#D93025")
+        self.log.tag_config("ok", foreground="#137333")
+        self.log.tag_config("cmd", foreground="#1A73E8")
 
         self.status = ttk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
-                                foreground="#444")
+                                foreground="#5F6368")
         self.status.pack(anchor="w", pady=(6, 0))
 
     # ---------------- 事件 ----------------
@@ -346,7 +398,8 @@ class App(tk.Tk):
                     continue
                 tag = "err" if any(k in line for k in
                                    ("failed", "error", "拒绝", "Traceback", "失败", "Fatal")) else None
-                if "login verified" in line or "Permanent Telnet" in line or "成功" in line:
+                if ("login verified" in line or "Permanent Telnet" in line
+                        or "成功" in line or "[Telnet 账号]" in line):
                     tag = "ok"
                 self._log(line, tag)
         except queue.Empty:
@@ -406,6 +459,7 @@ class App(tk.Tk):
         except Exception as exc:
             self.logq.put("[失败] %s: %s" % (type(exc).__name__, exc))
         finally:
+            self.logq.put("[Telnet 账号] 固化后登录：root / Zte521；临时账号为随机值，见日志中的 temp user / temp password")
             self.logq.put(None)
 
     def _worker_go(self, action):
@@ -443,6 +497,7 @@ class App(tk.Tk):
             self.logq.put("[失败] 启动 Go 引擎失败：%s" % exc)
         finally:
             self.proc = None
+            self.logq.put("[Telnet 账号] 固化后登录：root / Zte521；临时账号为随机值，见日志中的 temp user / temp password")
             self.logq.put(None)
 
     def _self_test(self):
