@@ -26,8 +26,8 @@ from tkinter import messagebox
 import zteonu_telnet as core
 
 APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
-VERSION = "2.0.0"
-LOG_FONT_SIZE = 12          # 日志默认字号（可点 A-/A+ 调整）
+VERSION = "2.1.0"
+LOG_FONT_SIZE = 13          # 日志字号固定，微软雅黑，够大够清楚
 LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文字体，避免 Consolas 回退宋体发虚
 
 # 浅色风配色：所有颜色直接写在 tk 控件上，不经过 ttk 主题
@@ -312,17 +312,6 @@ class App(tk.Tk):
         logf = self._mkframe(root, "实时日志")
         logf.pack(fill="both", expand=True)
 
-        # 日志工具条：字号可调，默认就比上一版大
-        logbar = tk.Frame(logf, bg=WHITE)
-        logbar.pack(fill="x", pady=(0, 5))
-        tk.Label(logbar, text="字号可点 A+ / A- 调整；「复制日志」可导出全文",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w").pack(side="left")
-        self._button(logbar, "A-", lambda: self._zoom_log(-1), width=3).pack(side="right", padx=(3, 0))
-        self._button(logbar, "A+", lambda: self._zoom_log(1), width=3).pack(side="right")
-        self.log_size_lbl = tk.Label(logbar, text="%d 号" % LOG_FONT_SIZE,
-                                     bg=WHITE, fg=SUBINK, font=FONT_SM)
-        self.log_size_lbl.pack(side="right", padx=(0, 6))
-
         self.log = tk.Text(logf, wrap="word", height=16,
                            font=(LOG_FONT_FAMILY, LOG_FONT_SIZE), bg=WHITE,
                            fg="#000000", insertbackground="#000000",
@@ -345,13 +334,6 @@ class App(tk.Tk):
         self.log.tag_config("err", foreground=ERR_RED, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
         self.log.tag_config("ok", foreground=OK_GREEN, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
         self.log.tag_config("cmd", foreground=BLUE, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
-
-    def _zoom_log(self, delta):
-        global LOG_FONT_SIZE
-        LOG_FONT_SIZE = max(9, min(24, LOG_FONT_SIZE + delta))
-        self.log.configure(font=(LOG_FONT_FAMILY, LOG_FONT_SIZE))
-        self._apply_log_tags()
-        self.log_size_lbl.configure(text="%d 号" % LOG_FONT_SIZE)
 
     # ---------------- 事件 ----------------
     def _on_preset(self, *_):
