@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ZTE 光猫工厂模式 Telnet 统一工具箱 (Windows GUI)
+
+把三家开源实现整合到一个界面：
+  * Python 核心 (traceless/zte133-flash) —— 内置，覆盖 v1 / v2(newrand) /
+    v3(re_rand34)，F7005MV3 实测，带 telnet 登录验证与固化。无需额外文件。
+  * Go 核心 (Septrum101/zteOnu) —— 覆盖 V1 / V2 / V3(rerand22 / rerand34) /
+    M(MIPS) 分支，自动探测协议、自动验证 telnet。由 CI 编译成 bin/zteonu.exe。
+  * 凭据预设 (langit7/zte_modem_tools) —— 内置多组运营商默认超管账号。
+
+纯标准库，Python 3.9+ 即可运行。日志全部回到界面，不需要控制台。
+"""
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+import zteonu_telnet as core
+
+APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
+VERSION = "1.0.0"
+
+# langit7/zte_modem_tools 的默认凭据组合（label, user, pass）
+CRED_PRESETS = [
+    ("移动 CMCCAdmin / aDm8H%MdA", "CMCCAdmin", "aDm8H%MdA"),
+    ("电信 telecomadmin / nE7jA%5m", "telecomadmin", "nE7jA%5m"),
+    ("联通 CUAdmin / CUAdmin", "CUAdmin", "CUAdmin"),
+    ("工厂 factorymode / nE%jA@5b", "factorymode", "nE%jA@5b"),
+    ("重庆 cqadmin / cqunicom", "cqadmin", "cqunicom"),
+    ("常见 admin / admin", "admin", "admin"),
+    ("自定义", "", ""),
+]
+
+
+def go_exe_path():
+    """Go 引擎可执行文件：打包后在 _MEIPASS/bin，源码旁在 ./bin。"""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "bin", "zteonu.exe")
+
+
+class LogPipe(threading.Thread):
+    """把子进程的 stdout 逐行转成文本，塞进队列供界面刷新。"""
+
+    def __init__(self, pipe, logq):
+        super().__init__(daemon=True)
+        self.pipe = pipe
+        self.logq = logq
+
+    def run(self):
+        try:
+            for raw in iter(self.pipe.readline, ""):
+                if not raw:
+                    break
+                self.logq.put(raw.rstrip("\r\n"))
+        except Exception as exc:
+            self.logq.put("[读取子进程输出失败] %s" % exc)
+        finally:
+            try:
+                self.pipe.close()
+            except Exception:
+                pass
+
+
+class GuiStdout:
+    """core.log() 默认写 sys.stdout；windowed 打包时 stdout 可能为 None。
+    这里把它接进日志队列，避免丢日志或报错。"""
+
+    def __init__(self, logq, real=None):
+        self.logq = logq
+        self.real = real
+        self._buf = ""
+
+    def write(self, text):
+        if self.real:
+            try:
+                self.real.write(text)
+            except Exception:
+                pass
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            if line.strip():
+                self.logq.put(line)
+
+    def flush(self):
+        if self.real:
+            try:
+                self.real.flush()
+            except Exception:
+                pass
+        if self._buf.strip():
+            self.logq.put(self._buf.rstrip())
+        self._buf = ""
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(APP_TITLE)
+        self.geometry("940x720")
+        self.minsize(860, 640)
+
+        self.logq = queue.Queue()
+        self.busy = False
+        self.proc = None
+        self.cancel = threading.Event()
+
+        # 让内置核心的 print 日志进入界面
+        self._real_stdout = sys.stdout
+        self._real_stderr = sys.stderr
+        sys.stdout = GuiStdout(self.logq, None)
+        sys.stderr = GuiStdout(self.logq, None)
+
+        self._style()
+        self._build()
+        self.after(120, self._drain_log)
+
+    # ---------------- 界面 ----------------
+    def _style(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use("clam")
+        except Exception:
+            pass
+        st.configure("TButton", padding=5)
+        st.configure("Run.TButton", font=("Microsoft YaHei", 10, "bold"))
+
+    def _lbl(self, parent, text, row, col, **kw):
+        ttk.Label(parent, text=text).grid(row=row, column=col, sticky="w", padx=6, pady=3, **kw)
+
+    def _build(self):
+        root = ttk.Frame(self, padding=10)
+        root.pack(fill="both", expand=True)
+
+        # 顶部：引擎选择
+        top = ttk.LabelFrame(root, text="引擎（按固件批次选择）", padding=10)
+        top.pack(fill="x", pady=(0, 8))
+        self.engine = tk.StringVar(value="python")
+        ttk.Radiobutton(top, text="Python 核心（内置 · F7005MV3 实测 · v1/v2/re_rand34）",
+                        variable=self.engine, value="python", command=self._on_engine).grid(
+                            row=0, column=0, sticky="w", padx=6)
+        ttk.Radiobutton(top, text="Go 核心（外置 exe · V1/V2/V3 rerand22/34 · MIPS）",
+                        variable=self.engine, value="go", command=self._on_engine).grid(
+                            row=0, column=1, sticky="w", padx=6)
+        self.go_status = ttk.Label(top, text="", foreground="#7a5c00")
+        self.go_status.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 0))
+        self._refresh_go_status()
+
+        # 连接 + 凭据
+        conn = ttk.LabelFrame(root, text="连接与凭据", padding=10)
+        conn.pack(fill="x", pady=(0, 8))
+        self._lbl(conn, "光猫 IP", 0, 0)
+        self.ip = ttk.Entry(conn, width=18); self.ip.insert(0, "192.168.1.1")
+        self.ip.grid(row=0, column=1, sticky="w")
+        self._lbl(conn, "HTTP 端口", 0, 2)
+        self.port = ttk.Entry(conn, width=8); self.port.insert(0, "80")
+        self.port.grid(row=0, column=3, sticky="w")
+        self._lbl(conn, "Telnet 端口", 0, 4)
+        self.tport = ttk.Entry(conn, width=8); self.tport.insert(0, "23")
+        self.tport.grid(row=0, column=5, sticky="w")
+
+        self._lbl(conn, "凭据预设", 1, 0)
+        self.preset = ttk.Combobox(conn, width=30, state="readonly",
+                                   values=[p[0] for p in CRED_PRESETS])
+        self.preset.current(0)
+        self.preset.grid(row=1, column=1, columnspan=3, sticky="w")
+        self.preset.bind("<<ComboboxSelected>>", self._on_preset)
+        self._lbl(conn, "用户名", 2, 0)
+        self.user = ttk.Entry(conn, width=24); self.user.insert(0, "CMCCAdmin")
+        self.user.grid(row=2, column=1, sticky="w")
+        self._lbl(conn, "密码", 2, 2)
+        self.passwd = ttk.Entry(conn, width=24, show="*"); self.passwd.insert(0, "aDm8H%MdA")
+        self.passwd.grid(row=2, column=3, columnspan=3, sticky="w")
+
+        self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
+        self.mac = ttk.Entry(conn, width=24)
+        self.mac.grid(row=3, column=1, sticky="w")
+        self._lbl(conn, "设备 MAC（newrand）", 3, 2)
+        self.devmac = ttk.Entry(conn, width=24)
+        self.devmac.grid(row=3, column=3, columnspan=3, sticky="w")
+        ttk.Label(conn, text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。",
+                  foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
+
+        # 选项
+        opt = ttk.LabelFrame(root, text="选项", padding=10)
+        opt.pack(fill="x", pady=(0, 8))
+        self.adapt = tk.BooleanVar(value=True)
+        self.chk_adapt = ttk.Checkbutton(opt, text="新固件适配模式（2024-10+，Python 核心）",
+                                         variable=self.adapt)
+        self.chk_adapt.grid(row=0, column=0, sticky="w", padx=6)
+        self._lbl(opt, "Go proof 布局", 0, 2)
+        self.proof = ttk.Combobox(opt, width=10, state="readonly",
+                                  values=["rerand22", "rerand34"])
+        self.proof.current(0)
+        self.proof.grid(row=0, column=3, sticky="w")
+        ttk.Label(opt, text="rerand22=2024/25 固件；rerand34=2026 固件。Go 核心会先自动探测。",
+                  foreground="#666").grid(row=1, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
+
+        self._lbl(opt, "已有临时账号（门状态机被占用时用）", 2, 0)
+        self.tmp_user = ttk.Entry(opt, width=18)
+        self.tmp_user.grid(row=2, column=1, sticky="w")
+        self.tmp_pass = ttk.Entry(opt, width=18, show="*")
+        self.tmp_pass.grid(row=2, column=3, sticky="w")
+
+        # 操作按钮
+        btns = ttk.Frame(root, padding=(0, 2))
+        btns.pack(fill="x", pady=(0, 8))
+        self.btn_temp = ttk.Button(btns, text="① 开临时 Telnet", style="Run.TButton",
+                                   command=lambda: self._run("temp"))
+        self.btn_solid = ttk.Button(btns, text="② 固化（原地重启 telnetd）",
+                                    command=lambda: self._run("solidify"))
+        self.btn_reboot = ttk.Button(btns, text="③ 固化并重启设备",
+                                     command=lambda: self._run("solidify_reboot"))
+        self.btn_escape = ttk.Button(btns, text="④ 用临时账号固化",
+                                     command=lambda: self._run("solidify_login"))
+        self.btn_test = ttk.Button(btns, text="自检", command=self._self_test)
+        self.btn_clear = ttk.Button(btns, text="清空日志", command=self._clear_log)
+        self.btn_copy = ttk.Button(btns, text="复制日志", command=self._copy_log)
+        for i, b in enumerate([self.btn_temp, self.btn_solid, self.btn_reboot,
+                               self.btn_escape, self.btn_test, self.btn_clear, self.btn_copy]):
+            b.grid(row=0, column=i, padx=(0, 6), pady=3)
+
+        # 日志
+        logf = ttk.LabelFrame(root, text="实时日志", padding=6)
+        logf.pack(fill="both", expand=True)
+        self.log = tk.Text(logf, wrap="word", height=18,
+                           font=("Consolas", 10), background="#f7f9fb")
+        sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
+        self.log.configure(yscrollcommand=sb.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.log.tag_config("err", foreground="#c0392b")
+        self.log.tag_config("ok", foreground="#1e7a34")
+        self.log.tag_config("cmd", foreground="#2d6ba3")
+
+        self.status = ttk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
+                                foreground="#444")
+        self.status.pack(anchor="w", pady=(6, 0))
+
+    # ---------------- 事件 ----------------
+    def _on_preset(self, _=None):
+        idx = self.preset.current()
+        _, u, p = CRED_PRESETS[idx]
+        self.user.delete(0, "end"); self.user.insert(0, u)
+        self.passwd.delete(0, "end"); self.passwd.insert(0, p)
+
+    def _on_engine(self):
+        self._refresh_go_status()
+        eng = self.engine.get()
+        self.chk_adapt.configure(state="normal" if eng == "python" else "disabled")
+        self.proof.configure(state="readonly" if eng == "go" else "disabled")
+        self.btn_escape.configure(state="normal" if eng == "python" else "disabled")
+        self._log("[引擎] 已切换为 %s 核心" % ("Python" if eng == "python" else "Go"), "cmd")
+
+    def _refresh_go_status(self):
+        path = go_exe_path()
+        if os.path.isfile(path):
+            self.go_status.configure(text="Go 引擎可用：%s" % path, foreground="#1e7a34")
+        else:
+            self.go_status.configure(
+                text="Go 引擎 exe 未找到（%s）；请用 GitHub Actions 的 build-gui 编译，或只用 Python 核心。" % path,
+                foreground="#c0392b")
+
+    def _set_busy(self, busy):
+        self.busy = busy
+        state = "disabled" if busy else "normal"
+        for b in (self.btn_temp, self.btn_solid, self.btn_reboot, self.btn_test):
+            b.configure(state=state)
+        if busy:
+            self.status.configure(text="运行中…")
+        else:
+            self.status.configure(text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电")
+
+    # ---------------- 日志 ----------------
+    def _log(self, text, tag=None):
+        self.log.insert("end", text + "\n", tag or ())
+        self.log.see("end")
+
+    def _drain_log(self):
+        try:
+            while True:
+                line = self.logq.get_nowait()
+                if line is None:  # worker 结束哨兵
+                    self._set_busy(False)
+                    continue
+                tag = "err" if any(k in line for k in
+                                   ("failed", "error", "拒绝", "Traceback", "失败", "Fatal")) else None
+                if "login verified" in line or "Permanent Telnet" in line or "成功" in line:
+                    tag = "ok"
+                self._log(line, tag)
+        except queue.Empty:
+            pass
+        self.after(120, self._drain_log)
+
+    def _clear_log(self):
+        self.log.delete("1.0", "end")
+
+    def _copy_log(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.log.get("1.0", "end"))
+
+    # ---------------- 任务 ----------------
+    def _opts(self, action):
+        return {
+            "action": "solidify" if action == "solidify" else (
+                      "solidify-login" if action == "solidify_login" else "temp"),
+            "ip": self.ip.get().strip() or "192.168.1.1",
+            "port": int(self.port.get().strip() or 80),
+            "user": self.user.get(),
+            "pass": self.passwd.get(),
+            "telnet_port": int(self.tport.get().strip() or 23),
+            "mac": self.mac.get().strip(),
+            "dev_mac": self.devmac.get().strip(),
+            "adapt": self.adapt.get(),
+            "mode": "reboot" if action == "solidify_reboot" else "restart",
+            "temp_user": self.tmp_user.get().strip(),
+            "temp_pass": self.tmp_pass.get().strip(),
+        }
+
+    def _run(self, action):
+        if self.busy:
+            return
+        if action == "solidify_reboot":
+            if not messagebox.askyesno("确认", "将重启光猫设备，业务会短暂中断。确认继续？"):
+                return
+        self._log("\n>>> %s  [%s 核心]" % (
+            action, "Python" if self.engine.get() == "python" else "Go"), "cmd")
+        self._set_busy(True)
+        self.cancel.clear()
+        if self.engine.get() == "python":
+            t = threading.Thread(target=self._worker_python, args=(action,), daemon=True)
+        else:
+            t = threading.Thread(target=self._worker_go, args=(action,), daemon=True)
+        t.start()
+
+    def _worker_python(self, action):
+        opts = self._opts(action)
+        if action == "solidify_login" and (not opts["temp_user"] or not opts["temp_pass"]):
+            self.logq.put("[参数] 使用「④ 用临时账号固化」前请先填写已有临时账号和密码")
+            self.logq.put(None)
+            return
+        try:
+            core.run_task(opts)
+            self.logq.put("[完成] 任务结束")
+        except Exception as exc:
+            self.logq.put("[失败] %s: %s" % (type(exc).__name__, exc))
+        finally:
+            self.logq.put(None)
+
+    def _worker_go(self, action):
+        exe = go_exe_path()
+        if not os.path.isfile(exe):
+            self.logq.put("[失败] 未找到 Go 引擎：%s。请在 Actions 里运行 build-gui 生成 exe。" % exe)
+            self.logq.put(None)
+            return
+        if action == "solidify_login":
+            self.logq.put("[提示] Go 核心不支持「用临时账号固化」，请切到 Python 核心")
+            self.logq.put(None)
+            return
+        cmd = [exe, "-i", self.ip.get().strip() or "192.168.1.1"]
+        if self.user.get():
+            cmd += ["--user", self.user.get()]
+        if self.passwd.get():
+            cmd += ["--pass", self.passwd.get()]
+        if self.mac.get().strip():
+            cmd += ["-m", self.mac.get().strip()]
+        cmd += ["--proof", self.proof.get()]
+        if action == "solidify":
+            cmd += ["--telnet"]
+        elif action == "solidify_reboot":
+            cmd += ["--telnet-restart"]
+        self.logq.put("[命令] " + " ".join(cmd))
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True,
+                                         encoding="utf-8", errors="replace",
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            LogPipe(self.proc.stdout, self.logq).start()
+            code = self.proc.wait()
+            self.logq.put("[完成] Go 引擎退出码 %d" % code)
+        except Exception as exc:
+            self.logq.put("[失败] 启动 Go 引擎失败：%s" % exc)
+        finally:
+            self.proc = None
+            self.logq.put(None)
+
+    def _self_test(self):
+        if self.busy:
+            return
+        self._clear_log()
+        self._log(">>> 运行 Python 核心协议自检…", "cmd")
+        ok = core.self_test()
+        self._log("自检结果：%s" % ("通过" if ok else "失败"), "ok" if ok else "err")
+
+    def on_close(self):
+        # 恢复 stdout，避免解释器退出时对被包装对象的 flush 报错
+        try:
+            sys.stdout.flush(); sys.stderr.flush()
+        except Exception:
+            pass
+        sys.stdout = self._real_stdout
+        sys.stderr = self._real_stderr
+        self.destroy()
+
+
+if __name__ == "__main__":
+    app = App()
+    app.protocol("WM_DELETE_WINDOW", app.on_close)
+    app.mainloop()

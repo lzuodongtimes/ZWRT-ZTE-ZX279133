@@ -1,0 +1,5 @@
+gui/bin/
+gui/build/
+gui/dist/
+gui/__pycache__/
+*.pyc
