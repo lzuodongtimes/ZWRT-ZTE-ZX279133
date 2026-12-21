@@ -150,15 +150,17 @@ class App(tk.Tk):
         """窗口底色设为纯白；控件颜色在 _build 里逐个写死。"""
         self.configure(bg=WHITE)
 
-    def _card(self, parent, title):
-        """卡片式分组：白底 + 1px 描边 + 蓝色标题 + 分隔线（tk 原生，不依赖主题）。返回内容区。"""
+    def _card(self, parent, title, pady=(0, 0)):
+        """卡片式分组：白底 + 1px 描边 + 蓝色标题 + 分隔线（tk 原生，不依赖主题）。
+        自己负责把卡片容器 pack 到 parent，返回内容区 body。"""
         card = tk.Frame(parent, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
+        card.pack(fill="x", pady=pady)
         tk.Label(card, text=title, bg=WHITE, fg=BLUE, font=FONT_B, anchor="w").pack(
             fill="x", padx=12, pady=(9, 5))
         tk.Frame(card, bg=LINE, height=1).pack(fill="x", padx=12)
         body = tk.Frame(card, bg=WHITE)
         body.pack(fill="x", padx=12, pady=9)
-        return card, body
+        return body
 
     def _flbl(self, body, row, text):
         """字段标签：固定宽度右对齐，保证各输入控件成列对齐。"""
@@ -210,8 +212,7 @@ class App(tk.Tk):
         left.pack_propagate(False)
 
         # 引擎卡片
-        _, eng = self._card(left, "引擎（按固件批次选择）")
-        eng.pack(fill="x", pady=(0, 10))
+        eng = self._card(left, "引擎（按固件批次选择）", pady=(0, 10))
         self.engine = tk.StringVar(value="python")
         tk.Radiobutton(eng, text="Python 核心（内置 · v1/v2/re_rand34）",
                        variable=self.engine, value="python", command=self._on_engine,
@@ -226,8 +227,7 @@ class App(tk.Tk):
         self._refresh_go_status()
 
         # 连接与凭据卡片
-        _, conn = self._card(left, "连接与凭据")
-        conn.pack(fill="x", pady=(0, 10))
+        conn = self._card(left, "连接与凭据", pady=(0, 10))
         self._flbl(conn, 0, "光猫 IP")
         self.ip = self._entry(conn, 20); self.ip.insert(0, "192.168.1.1")
         self.ip.grid(row=0, column=1, sticky="w", pady=3)
@@ -268,8 +268,7 @@ class App(tk.Tk):
                      row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
         # 选项卡片
-        _, opt = self._card(left, "选项")
-        opt.pack(fill="x", pady=(0, 10))
+        opt = self._card(left, "选项", pady=(0, 10))
         self.adapt = tk.BooleanVar(value=True)
         self.chk_adapt = tk.Label(opt, text="", bg=WHITE, font=FONT, anchor="w", cursor="hand2")
         self.chk_adapt.grid(row=0, column=0, sticky="w", pady=3)
@@ -290,8 +289,7 @@ class App(tk.Tk):
                      row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         # 操作按钮卡片
-        _, act = self._card(left, "操作")
-        act.pack(fill="x")
+        act = self._card(left, "操作")
         self.btn_temp = self._button(act, "① 开临时 Telnet", lambda: self._run("temp"), True)
         self.btn_solid = self._button(act, "② 固化（原地重启）", lambda: self._run("solidify"))
         self.btn_reboot = self._button(act, "③ 固化并重启设备", lambda: self._run("solidify_reboot"))
