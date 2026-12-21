@@ -211,11 +211,15 @@ class App(tk.Tk):
         ttk.Label(opt, text="rerand22=2024/25 固件；rerand34=2026 固件。Go 核心会先自动探测。",
                   foreground="#666").grid(row=1, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
 
-        self._lbl(opt, "已有临时账号（门状态机被占用时用）", 2, 0)
+        self._lbl(opt, "已有临时账号（②失败时改用）", 2, 0)
         self.tmp_user = ttk.Entry(opt, width=18)
         self.tmp_user.grid(row=2, column=1, sticky="w")
         self.tmp_pass = ttk.Entry(opt, width=18, show="*")
         self.tmp_pass.grid(row=2, column=3, sticky="w")
+        ttk.Label(opt,
+                  text="工厂通道一台设备通常只能走一次；若②报 401 / 连接被拒，"
+                       "填入①当时拿到的临时账号，点④直接固化，别反复重试。",
+                  foreground="#666").grid(row=3, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
 
         # 操作按钮
         btns = ttk.Frame(root, padding=(0, 2))
@@ -226,7 +230,7 @@ class App(tk.Tk):
                                     command=lambda: self._run("solidify"))
         self.btn_reboot = ttk.Button(btns, text="③ 固化并重启设备",
                                      command=lambda: self._run("solidify_reboot"))
-        self.btn_escape = ttk.Button(btns, text="④ 用临时账号固化",
+        self.btn_escape = ttk.Button(btns, text="④ 用已有临时账号固化",
                                      command=lambda: self._run("solidify_login"))
         self.btn_test = ttk.Button(btns, text="自检", command=self._self_test)
         self.btn_clear = ttk.Button(btns, text="清空日志", command=self._clear_log)
@@ -375,7 +379,7 @@ class App(tk.Tk):
     def _worker_python(self, action):
         opts = self._opts(action)
         if action == "solidify_login" and (not opts["temp_user"] or not opts["temp_pass"]):
-            self.logq.put("[参数] 使用「④ 用临时账号固化」前请先填写已有临时账号和密码")
+            self.logq.put("[参数] 使用「④ 用已有临时账号固化」前，请先填入①开临时 Telnet 时拿到的临时账号和密码")
             self.logq.put(None)
             return
         try:
@@ -393,7 +397,7 @@ class App(tk.Tk):
             self.logq.put(None)
             return
         if action == "solidify_login":
-            self.logq.put("[提示] Go 核心不支持「用临时账号固化」，请切到 Python 核心")
+            self.logq.put("[提示] Go 核心不支持「④ 用已有临时账号固化」，请切到 Python 核心")
             self.logq.put(None)
             return
         cmd = [exe, "-i", self.ip.get().strip() or "192.168.1.1"]
