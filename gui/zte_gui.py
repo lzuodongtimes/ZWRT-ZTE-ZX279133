@@ -184,14 +184,15 @@ class App(tk.Tk):
         self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
         self.mac = ttk.Entry(conn, width=24)
         self.mac.grid(row=3, column=1, sticky="w")
-        ttk.Button(conn, text="填入管理 MAC", command=self._fill_mgmt_mac).grid(
-            row=3, column=2, sticky="w", padx=(4, 0))
+        self.btn_mgmt = ttk.Button(conn, text="□ 启用管理 MAC", command=self._toggle_mgmt_mac)
+        self.btn_mgmt.grid(row=3, column=2, sticky="w", padx=(4, 0))
         self._lbl(conn, "设备 MAC（newrand）", 3, 3)
         self.devmac = ttk.Entry(conn, width=24)
         self.devmac.grid(row=3, column=4, columnspan=2, sticky="w")
         ttk.Label(conn,
                   text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
-                       "报 info error 可点「填入管理 MAC」用中兴历史通吃值 %s（无需真改本机网卡）。" % MGMT_MAC,
+                       "报 info error 时点「启用管理 MAC」自动填入并锁定中兴通吃值 %s"
+                       "（开/关一键切换，无需真改本机网卡）。" % MGMT_MAC,
                   foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
         ttk.Label(conn,
                   text="账号说明：上方账号密码是 Web 工厂模式登录用的超管账号；"
@@ -286,10 +287,23 @@ class App(tk.Tk):
         self._refresh_adapt()
         self._log("[选项] 新固件适配模式：%s" % ("开启" if self.adapt.get() else "关闭"), "cmd")
 
-    def _fill_mgmt_mac(self):
-        self.mac.delete(0, "end")
-        self.mac.insert(0, MGMT_MAC)
-        self._log("[MAC] 已填入中兴管理 MAC %s（客户端 MAC / SendInfo）" % MGMT_MAC, "cmd")
+    def _toggle_mgmt_mac(self):
+        """开/关一键切换：开启时填入并锁定管理 MAC，所有操作自动带上它。"""
+        on = getattr(self, "mgmt_on", False)
+        if on:
+            self.mac.configure(state="normal")
+            self.mac.delete(0, "end")
+            self.mgmt_on = False
+            self.btn_mgmt.configure(text="□ 启用管理 MAC")
+            self._log("[MAC] 已关闭管理 MAC，客户端 MAC 恢复手动输入 / 自动探测", "cmd")
+        else:
+            self.mac.configure(state="normal")
+            self.mac.delete(0, "end")
+            self.mac.insert(0, MGMT_MAC)
+            self.mac.configure(state="readonly")
+            self.mgmt_on = True
+            self.btn_mgmt.configure(text="✓ 管理 MAC 已启用")
+            self._log("[MAC] 已启用管理 MAC %s（锁定；所有操作自动使用）" % MGMT_MAC, "cmd")
 
     def _on_engine(self):
         self._refresh_go_status()

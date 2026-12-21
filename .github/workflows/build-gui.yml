@@ -135,23 +135,23 @@ jobs:
           # Go 引擎源码打包（剔除 .git）：上游删库也能还原本次编译
           rm -rf /tmp/zteonu-src/.git
           tar -czf "release-gui/zteonu-go-src-${SHORT}.tar.gz" -C /tmp/zteonu-src .
-          cat > release-gui/SOURCES.txt <<EOF
-ZTE Telnet GUI — 本次编译源码清单
-构建日期(UTC): $BUILD_DATE
+          cat > release-gui/SOURCES.txt <<SOURCES_EOF
+          ZTE Telnet GUI - 本次编译源码清单
+          构建日期(UTC): $BUILD_DATE
 
-[GUI 前端]
-  zte_gui.py          本仓库 gui/，统一界面与双引擎调度
-[Python 核心]
-  zteonu_telnet.py    内置核心，源自 traceless/zte133-flash
-  aes_ecb.py          纯 Python AES-ECB，源自 traceless/zte133-flash
-[Go 引擎]
-  zteonu-go-src-${SHORT}.tar.gz   源自 Septrum101/zteOnu @ $GO_SHA
-[编译脚本]
-  build-gui.yml       本文件，云端编译全流程
+          [GUI 前端]
+            zte_gui.py          本仓库 gui/，统一界面与双引擎调度
+          [Python 核心]
+            zteonu_telnet.py    内置核心，源自 traceless/zte133-flash
+            aes_ecb.py          纯 Python AES-ECB，源自 traceless/zte133-flash
+          [Go 引擎]
+            zteonu-go-src-${SHORT}.tar.gz   源自 Septrum101/zteOnu @ $GO_SHA
+          [编译脚本]
+            build-gui.yml       本文件，云端编译全流程
 
-go_engine_sha: $GO_SHA
-说明：以上源码随每次 release 一并保存，即使上游仓库删除也可还原。
-EOF
+          go_engine_sha: $GO_SHA
+          说明：以上源码随每次 release 一并保存，即使上游仓库删除也可还原。
+          SOURCES_EOF
           echo "TAG=${TAG_PREFIX}${BUILD_DATE}-${SHORT}" >> "$GITHUB_ENV"
           echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
           echo "GO_SHA=$GO_SHA" >> "$GITHUB_ENV"
