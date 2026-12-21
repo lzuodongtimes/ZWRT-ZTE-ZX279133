@@ -121,42 +121,36 @@ jobs:
           file dist/ZteTelnetGui.exe || true
           test -s dist/ZteTelnetGui.exe
 
-      - name: Prepare release assets (exe + 本次编译的全部源码)
+      - name: Prepare release assets (只放 exe)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-gui
           cp gui/dist/ZteTelnetGui.exe "release-gui/ZteTelnetGui.exe"
-          cp gui/zte_gui.py gui/zteonu_telnet.py gui/aes_ecb.py release-gui/
-          cp .github/workflows/build-gui.yml release-gui/build-gui.yml
           GO_SHA=$(git ls-remote "$GO_REPO" HEAD | awk '{print $1}')
           SHORT=${GO_SHA:0:8}
           BUILD_DATE=$(date -u +%Y.%m.%d)
-          # Go 引擎源码打包（剔除 .git）：上游删库也能还原本次编译
-          rm -rf /tmp/zteonu-src/.git
-          tar -czf "release-gui/zteonu-go-src-${SHORT}.tar.gz" -C /tmp/zteonu-src .
-          cat > release-gui/SOURCES.txt <<SOURCES_EOF
-          ZTE Telnet GUI - 本次编译源码清单
-          构建日期(UTC): $BUILD_DATE
-
-          [GUI 前端]
-            zte_gui.py          本仓库 gui/，统一界面与双引擎调度
-          [Python 核心]
-            zteonu_telnet.py    内置核心，源自 traceless/zte133-flash
-            aes_ecb.py          纯 Python AES-ECB，源自 traceless/zte133-flash
-          [Go 引擎]
-            zteonu-go-src-${SHORT}.tar.gz   源自 Septrum101/zteOnu @ $GO_SHA
-          [编译脚本]
-            build-gui.yml       本文件，云端编译全流程
-
-          go_engine_sha: $GO_SHA
-          说明：以上源码随每次 release 一并保存，即使上游仓库删除也可还原。
-          SOURCES_EOF
           echo "TAG=${TAG_PREFIX}${BUILD_DATE}-${SHORT}" >> "$GITHUB_ENV"
           echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
           echo "GO_SHA=$GO_SHA" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           ls -lh release-gui/
+
+      - name: Remove stale assets (only exe remains)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 同一 tag 复用：清掉历史构建遗留的 .py / yml / tar.gz / txt 附件，只留 exe
+          IDS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[]?.id' 2>/dev/null || true)
+          for id in $IDS; do
+            NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/$id" --jq '.name' 2>/dev/null || true)
+            if [ -n "$NAME" ] && [ "$NAME" != "ZteTelnetGui.exe" ]; then
+              echo "删除旧附件: $NAME"
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" >/dev/null
+            fi
+          done
 
       - name: Publish GUI release
         uses: softprops/action-gh-release@v2
@@ -171,7 +165,7 @@ jobs:
             - 下载 `ZteTelnetGui.exe` 直接运行，无需安装 Python / Go。
             - 2024-10 前固件优先用内置 Python 核心；2025 年后新固件可切 Go 核心，按需试 rerand22 / rerand34。
             - 仅用于你自己的设备；固化/写 flash 时严禁断电；新批次若全部失败，仍需 TTL 兜底或让卖家代开。
-            - 源码随包保存：SOURCES.txt 列出本次编译的全部来源；Go 引擎源码已打包为 zteonu-go-src-*.tar.gz，上游删库也能还原。
+            - 源码在本仓库 gui/ 目录，附带的 build-gui.yml 可从 Actions 重建，无需下载源码附件。
             - 每 6 小时自动检测上游 Go 引擎，有更新才编译；手动触发和源码 push 强制编译。
 
             go_engine_sha: ${{ env.GO_SHA }}

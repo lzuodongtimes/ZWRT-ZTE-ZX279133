@@ -23,7 +23,9 @@ from tkinter import messagebox, ttk
 import zteonu_telnet as core
 
 APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
-VERSION = "1.1.0"
+VERSION = "1.4.0"
+LOG_FONT_SIZE = 12          # 日志默认字号（可点 A-/A+ 调整）
+LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文字体，避免 Consolas 回退宋体发虚
 
 # 中兴工厂模式历史上接受的「客户端 MAC」——SendInfo 载荷编码的是它，
 # 不是光猫背面那台设备的 MAC。新工具用 -m 指定即可，不必真改本机网卡。
@@ -106,8 +108,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("940x720")
-        self.minsize(860, 640)
+        self.geometry("1000x820")
+        self.minsize(900, 700)
 
         self.logq = queue.Queue()
         self.busy = False
@@ -296,22 +298,47 @@ class App(tk.Tk):
         # 日志
         logf = ttk.LabelFrame(root, text="实时日志", padding=6)
         logf.pack(fill="both", expand=True)
-        self.log = tk.Text(logf, wrap="word", height=18,
-                           font=("Consolas", 10), background="#FFFFFF",
-                           foreground="#202124", insertbackground="#1A73E8",
-                           highlightbackground="#DADCE0", highlightthickness=1,
-                           borderwidth=0, selectbackground="#D3E3FD", padx=8, pady=6)
+
+        # 日志工具条：字号可调，默认就比上一版大
+        logbar = ttk.Frame(logf)
+        logbar.pack(fill="x", pady=(0, 5))
+        ttk.Label(logbar, text="字号可点 A+ / A- 调整；「复制日志」可导出全文",
+                  foreground="#3C4043").pack(side="left")
+        ttk.Button(logbar, text="A+", width=4,
+                   command=lambda: self._zoom_log(1)).pack(side="right", padx=(3, 0))
+        ttk.Button(logbar, text="A-", width=4,
+                   command=lambda: self._zoom_log(-1)).pack(side="right")
+        self.log_size_lbl = ttk.Label(logbar, text="%d 号" % LOG_FONT_SIZE)
+        self.log_size_lbl.pack(side="right", padx=(0, 6))
+
+        self.log = tk.Text(logf, wrap="word", height=16,
+                           font=(LOG_FONT_FAMILY, LOG_FONT_SIZE), background="#FFFFFF",
+                           foreground="#000000", insertbackground="#000000",
+                           highlightbackground="#C4C7C5", highlightthickness=1,
+                           borderwidth=0, selectbackground="#D3E3FD", padx=10, pady=8,
+                           spacing1=2, spacing3=2)
         sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.log.tag_config("err", foreground="#D93025")
-        self.log.tag_config("ok", foreground="#137333")
-        self.log.tag_config("cmd", foreground="#1A73E8")
+        self._apply_log_tags()
 
         self.status = ttk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
-                                foreground="#5F6368")
+                                foreground="#3C4043")
         self.status.pack(anchor="w", pady=(6, 0))
+
+    def _apply_log_tags(self):
+        """日志 tag 用深色 + 加粗，字号跟随基础字体。"""
+        self.log.tag_config("err", foreground="#B3261E", font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
+        self.log.tag_config("ok", foreground="#0B6E3A", font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
+        self.log.tag_config("cmd", foreground="#0B57D0", font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
+
+    def _zoom_log(self, delta):
+        global LOG_FONT_SIZE
+        LOG_FONT_SIZE = max(9, min(24, LOG_FONT_SIZE + delta))
+        self.log.configure(font=(LOG_FONT_FAMILY, LOG_FONT_SIZE))
+        self._apply_log_tags()
+        self.log_size_lbl.configure(text="%d 号" % LOG_FONT_SIZE)
 
     # ---------------- 事件 ----------------
     def _on_preset(self, _=None):
