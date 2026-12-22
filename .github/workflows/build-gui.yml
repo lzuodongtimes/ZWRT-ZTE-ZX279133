@@ -218,20 +218,27 @@ jobs:
           ls -lh release-gui/
 
       - name: Remove stale assets (only exe remains)
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-            # 同一 tag 复用：清掉历史遗留的散落单文件与旧压缩包，只留 exe + 本次源码包
-          IDS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[]?.id' 2>/dev/null || true)
+          # 同一 tag 复用：清掉历史遗留的散落单文件与旧压缩包，只留 exe + 本次源码包。
+          # 任何失败都不得阻断发布（tag 首次创建时 release 还不存在，属正常情况）。
+          REL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null || true)
+          case "$REL" in
+            \{*) ;;
+            *) echo "release not found yet, skip cleanup"; exit 0 ;;
+          esac
+          IDS=$(printf '%s' "$REL" | python -c "import sys,json; print('\n'.join(str(a['id']) for a in json.load(sys.stdin).get('assets',[])))" 2>/dev/null || true)
           for id in $IDS; do
+            case "$id" in ''|*[!0-9]*) continue ;; esac
             NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/$id" --jq '.name' 2>/dev/null || true)
-            if [ -z "$NAME" ] || [ "$NAME" = "ZteTelnetGui.exe" ] || [ "$NAME" = "source-${SHORT_SHA}.tar.gz" ]; then
-              continue
-            fi
+            case "$NAME" in
+              ZteTelnetGui.exe|source-${SHORT_SHA}.tar.gz|''|*'Not Found'*) continue ;;
+            esac
             echo "删除旧附件: $NAME"
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" >/dev/null
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" >/dev/null 2>&1 || true
           done
 
       - name: Publish GUI release

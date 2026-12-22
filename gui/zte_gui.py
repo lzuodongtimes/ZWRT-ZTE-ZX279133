@@ -241,50 +241,63 @@ class App(tk.Tk):
         # 连接 + 凭据
         conn = ttk.LabelFrame(root, text="连接与凭据", padding=10)
         conn.pack(fill="x", pady=(0, 8))
-        self._lbl(conn, "光猫 IP", 0, 0)
-        self.ip = ttk.Entry(conn, width=18); self.ip.insert(0, "192.168.1.1")
-        self.ip.grid(row=0, column=1, sticky="w")
-        self._lbl(conn, "HTTP 端口", 0, 2)
-        self.port = ttk.Entry(conn, width=8); self.port.insert(0, "80")
-        self.port.grid(row=0, column=3, sticky="w")
-        self._lbl(conn, "Telnet 端口", 0, 4)
-        self.tport = ttk.Entry(conn, width=8); self.tport.insert(0, "23")
-        self.tport.grid(row=0, column=5, sticky="w")
+        # 左右两栏，每栏内部只有「标签 + 输入」两列，宽度可控、绝不把输入框挤出窗口
+        cols = ttk.Frame(conn)
+        cols.pack(fill="x")
+        left_c = ttk.Frame(cols); left_c.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        right_c = ttk.Frame(cols); right_c.pack(side="left", fill="x", expand=True)
 
-        self._lbl(conn, "凭据预设", 1, 0)
-        self.preset = ttk.Combobox(conn, width=30, state="readonly",
+        # 左栏
+        ttk.Label(left_c, text="光猫 IP").grid(row=0, column=0, sticky="w", pady=3)
+        self.ip = ttk.Entry(left_c, width=20); self.ip.insert(0, "192.168.1.1")
+        self.ip.grid(row=0, column=1, sticky="w", padx=(6, 0), pady=3)
+
+        ttk.Label(left_c, text="凭据预设").grid(row=1, column=0, sticky="w", pady=3)
+        self.preset = ttk.Combobox(left_c, width=22, state="readonly",
                                    values=[p[0] for p in CRED_PRESETS])
         self.preset.current(0)
-        self.preset.grid(row=1, column=1, columnspan=3, sticky="w")
+        self.preset.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=3)
         self.preset.bind("<<ComboboxSelected>>", self._on_preset)
-        self._lbl(conn, "用户名", 2, 0)
-        self.user = ttk.Entry(conn, width=24); self.user.insert(0, "CMCCAdmin")
-        self.user.grid(row=2, column=1, sticky="w")
-        self._lbl(conn, "密码", 2, 2)
-        self.passwd = ttk.Entry(conn, width=24, show="*"); self.passwd.insert(0, "aDm8H%MdA")
-        self.passwd.grid(row=2, column=3, columnspan=3, sticky="w")
 
-        self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
-        self.mac = ttk.Entry(conn, width=24)
-        self.mac.grid(row=3, column=1, sticky="w")
-        self.btn_mgmt = ttk.Button(conn, text="□ 启用管理 MAC", command=self._toggle_mgmt_mac)
-        self.btn_mgmt.grid(row=3, column=2, sticky="w", padx=(4, 0))
-        self._lbl(conn, "设备 MAC（newrand）", 3, 3)
-        self.devmac = ttk.Entry(conn, width=24)
-        self.devmac.grid(row=3, column=4, columnspan=2, sticky="w")
+        ttk.Label(left_c, text="用户名").grid(row=2, column=0, sticky="w", pady=3)
+        self.user = ttk.Entry(left_c, width=22); self.user.insert(0, "CMCCAdmin")
+        self.user.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=3)
+
+        ttk.Label(left_c, text="客户端 MAC").grid(row=3, column=0, sticky="w", pady=3)
+        self.mac = ttk.Entry(left_c, width=22)
+        self.mac.grid(row=3, column=1, sticky="w", padx=(6, 0), pady=3)
+        self.btn_mgmt = ttk.Button(left_c, text="□ 启用管理 MAC", command=self._toggle_mgmt_mac)
+        self.btn_mgmt.grid(row=4, column=1, sticky="w", padx=(6, 0), pady=(0, 3))
+
+        # 右栏
+        ttk.Label(right_c, text="HTTP 端口").grid(row=0, column=0, sticky="w", pady=3)
+        self.port = ttk.Entry(right_c, width=9); self.port.insert(0, "80")
+        self.port.grid(row=0, column=1, sticky="w", padx=(6, 0), pady=3)
+        ttk.Label(right_c, text="Telnet 端口").grid(row=0, column=2, sticky="w", padx=(14, 0), pady=3)
+        self.tport = ttk.Entry(right_c, width=9); self.tport.insert(0, "23")
+        self.tport.grid(row=0, column=3, sticky="w", padx=(6, 0), pady=3)
+
+        ttk.Label(right_c, text="密码").grid(row=1, column=0, sticky="w", pady=3)
+        self.passwd = ttk.Entry(right_c, width=22, show="*"); self.passwd.insert(0, "aDm8H%MdA")
+        self.passwd.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=3)
+
+        ttk.Label(right_c, text="设备 MAC").grid(row=2, column=0, sticky="w", pady=3)
+        self.devmac = ttk.Entry(right_c, width=22)
+        self.devmac.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=3)
+
+        # 说明文字跨整宽
         ttk.Label(conn,
                   text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
                        "报 info error 时点「启用管理 MAC」自动填入并锁定中兴通吃值 %s"
                        "（开/关一键切换，无需真改本机网卡）。" % MGMT_MAC,
-                  foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
+                  foreground="#656D76").pack(fill="x", pady=(6, 0))
         ttk.Label(conn,
                   text="✓ Telnet 账号：固化后固定为  root / Zte521　｜　①开临时 Telnet 时拿到的是随机账号，成功后打印在下方实时日志",
-                  foreground="#1A73E8",
-                  font=("Microsoft YaHei UI", 10, "bold")).grid(
-                      row=5, column=0, columnspan=6, sticky="w", padx=6)
+                  foreground="#2563EB",
+                  font=("Microsoft YaHei UI", 10, "bold")).pack(fill="x", pady=(3, 0))
         ttk.Label(conn,
                   text="（上方「用户名/密码」是 Web 工厂模式登录用的超管账号，与 Telnet 账号不是一回事。）",
-                  foreground="#5F6368").grid(row=6, column=0, columnspan=6, sticky="w", padx=6)
+                  foreground="#656D76").pack(fill="x", pady=(2, 0))
 
         # 选项
         opt = ttk.LabelFrame(root, text="选项", padding=10)
