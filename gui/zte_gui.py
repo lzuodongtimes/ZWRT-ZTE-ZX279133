@@ -10,9 +10,6 @@
   * 凭据预设 (langit7/zte_modem_tools) —— 内置多组运营商默认超管账号。
 
 纯标准库，Python 3.9+ 即可运行。日志全部回到界面，不需要控制台。
-
-界面全部使用 tk 原生控件（不用 ttk 主题）——颜色写在控件上，
-PyInstaller 打包后不依赖任何 ttk 主题资源，浅色风稳定生效。
 """
 
 import os
@@ -21,30 +18,14 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 import zteonu_telnet as core
 
 APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
-VERSION = "3.0.0"
-LOG_FONT_SIZE = 13          # 日志字号固定，微软雅黑，够大够清楚
-LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文字体，避免 Consolas 回退宋体发虚
-
-# 浅色风配色：所有颜色直接写在 tk 控件上，不经过 ttk 主题
-WHITE    = "#FFFFFF"
-INK      = "#1A1C1E"
-SUBINK   = "#5F6368"
-BLUE     = "#2563EB"
-BLUE_D   = "#1D4ED8"
-BLUE_LT  = "#E8F0FE"
-LINE     = "#D7DBE0"
-SOFT     = "#F1F3F6"
-OK_GREEN = "#0B6E3A"
-ERR_RED  = "#B3261E"
-WARN     = "#8A5A00"
-FONT     = ("Microsoft YaHei UI", 10)
-FONT_B   = ("Microsoft YaHei UI", 10, "bold")
-FONT_SM  = ("Microsoft YaHei UI", 9)
+VERSION = "4.0.0"
+LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文不 fallback 发虚
+LOG_FONT_SIZE = 13                       # 日志大字，够清楚
 
 # 中兴工厂模式历史上接受的「客户端 MAC」——SendInfo 载荷编码的是它，
 # 不是光猫背面那台设备的 MAC。新工具用 -m 指定即可，不必真改本机网卡。
@@ -127,8 +108,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1360x860")
-        self.minsize(1180, 720)
+        self.geometry("1000x780")
+        self.minsize(900, 700)
 
         self.logq = queue.Queue()
         self.busy = False
@@ -147,215 +128,250 @@ class App(tk.Tk):
 
     # ---------------- 界面 ----------------
     def _style(self):
-        """窗口底色设为纯白；控件颜色在 _build 里逐个写死。"""
-        self.configure(bg=WHITE)
+        """现代浅色 ttk 模板：白底 + 蓝色主色。
 
-    def _card(self, parent, title, pady=(0, 0)):
-        """卡片式分组：白底 + 1px 描边 + 蓝色标题 + 分隔线（tk 原生，不依赖主题）。
-        自己负责把卡片容器 pack 到 parent，返回内容区 body。"""
-        card = tk.Frame(parent, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
-        card.pack(fill="x", pady=pady)
-        tk.Label(card, text=title, bg=WHITE, fg=BLUE, font=FONT_B, anchor="w").pack(
-            fill="x", padx=12, pady=(9, 5))
-        tk.Frame(card, bg=LINE, height=1).pack(fill="x", padx=12)
-        body = tk.Frame(card, bg=WHITE)
-        body.pack(fill="x", padx=12, pady=9)
-        return body
+        发灰根因修复：clam 主题下某些 style 不认个别选项（如 bordercolor /
+        relief），旧代码把全部选项一次性交给 configure，只要一个选项不被支持，
+        整批 configure 抛 TclError 被 try/except 吞掉，控件套不上配色 → 发灰。
+        这里改为逐项配置：每项单独尝试，一项失败不影响其它项，确保浅色真正落地。
+        """
+        self.configure(bg="#FFFFFF")
+        st = ttk.Style(self)
 
-    def _flbl(self, body, row, text):
-        """字段标签：固定宽度右对齐，保证各输入控件成列对齐。"""
-        tk.Label(body, text=text, bg=WHITE, fg=SUBINK, font=FONT,
-                 anchor="e", width=19).grid(row=row, column=0, sticky="e", padx=(0, 8), pady=3)
+        # 强制 clam（ttk 内置主题，PyInstaller 会打包主题脚本）；失败逐个回退
+        used = None
+        for name in ("clam", "vista", "default"):
+            try:
+                st.theme_use(name)
+                used = name
+                break
+            except Exception:
+                continue
+        self._ttk_theme = used
 
-    def _entry(self, parent, width=18, show=None):
-        kw = dict(width=width, bg=WHITE, fg=INK, font=FONT,
-                  insertbackground=BLUE, relief="solid", bd=1, highlightthickness=0)
-        if show:
-            kw["show"] = show
-        return tk.Entry(parent, **kw)
+        FONT = ("Microsoft YaHei UI", 10)
+        FONT_B = ("Microsoft YaHei UI", 10, "bold")
 
-    def _button(self, parent, text, command, primary=False, width=None):
-        kw = dict(text=text, command=command, font=FONT_B if primary else FONT,
-                  relief="flat", bd=1, cursor="hand2",
-                  activebackground=BLUE_D if primary else SOFT)
-        if primary:
-            kw.update(bg=BLUE, fg=WHITE, activeforeground=WHITE, padx=12, pady=6)
-        else:
-            kw.update(bg=SOFT, fg=INK, activeforeground=INK, padx=8, pady=5)
-        if width:
-            kw["width"] = width
-        return tk.Button(parent, **kw)
+        def one(style, opt, val):
+            try:
+                st.configure(style, **{opt: val})
+            except Exception:
+                pass
 
-    def _dropdown(self, parent, var, values, width=28):
-        m = tk.Menubutton(parent, textvariable=var, width=width, bg=WHITE, fg=INK,
-                          font=FONT, relief="solid", bd=1, highlightthickness=0,
-                          indicatoron=True, direction="below", cursor="hand2")
-        menu = tk.Menu(m, tearoff=0, bg=WHITE, fg=INK, activebackground=BLUE,
-                       activeforeground=WHITE, font=FONT)
-        for v in values:
-            menu.add_radiobutton(label=v, variable=var)
-        m.configure(menu=menu)
-        return m
+        def many(style, pairs):
+            for opt, val in pairs.items():
+                one(style, opt, val)
+
+        def mapping(style, opt, states):
+            try:
+                st.map(style, **{opt: states})
+            except Exception:
+                pass
+
+        # 现代蓝白配色（参考 GitHub / Vercel 浅色风）
+        C_BG    = "#FFFFFF"   # 主背景
+        C_SOFT  = "#F6F8FA"   # 次要底 / 按钮底
+        C_INK   = "#1F2328"   # 主文字
+        C_SUB   = "#656D76"   # 次文字
+        C_BLUE  = "#2563EB"   # 主色
+        C_BLUE_H= "#1D4ED8"   # hover
+        C_BLUE_A= "#1447C7"   # pressed
+        C_LINE  = "#D0D7DE"   # 描边
+        C_WHITE = "#FFFFFF"
+
+        many("TFrame", {"background": C_BG})
+        many("TLabel", {"background": C_BG, "foreground": C_INK, "font": FONT})
+        many("TLabelframe", {"background": C_BG, "bordercolor": C_LINE,
+                             "relief": "groove", "borderwidth": 1})
+        many("TLabelframe.Label", {"background": C_BG, "foreground": C_BLUE,
+                                   "font": FONT_B})
+
+        many("TButton", {"font": FONT, "padding": (10, 5), "background": C_SOFT,
+                         "foreground": C_INK, "bordercolor": C_LINE,
+                         "relief": "flat", "focuscolor": C_SOFT})
+        mapping("TButton", "background", [("active", "#E9EDF2"),
+                                          ("pressed", "#DDE3EA"),
+                                          ("disabled", "#F2F4F7")])
+        mapping("TButton", "foreground", [("disabled", "#9AA4B0")])
+
+        many("Run.TButton", {"font": FONT_B, "padding": (12, 6),
+                             "background": C_BLUE, "foreground": C_WHITE,
+                             "bordercolor": C_BLUE, "relief": "flat",
+                             "focuscolor": C_BLUE})
+        mapping("Run.TButton", "background", [("active", C_BLUE_H),
+                                              ("pressed", C_BLUE_A),
+                                              ("disabled", "#B9C6E4")])
+        mapping("Run.TButton", "foreground", [("disabled", "#EDF0F5")])
+
+        many("TEntry", {"fieldbackground": C_WHITE, "foreground": C_INK,
+                        "bordercolor": C_LINE, "padding": (6, 4),
+                        "insertcolor": C_BLUE})
+        mapping("TEntry", "bordercolor", [("focus", C_BLUE)])
+        many("TCombobox", {"fieldbackground": C_WHITE, "background": C_WHITE,
+                           "foreground": C_INK, "bordercolor": C_LINE,
+                           "padding": (6, 4), "arrowcolor": C_SUB})
+        mapping("TCombobox", "bordercolor", [("focus", C_BLUE)])
+        many("TRadiobutton", {"background": C_BG, "foreground": C_INK,
+                              "font": FONT, "selectcolor": C_BLUE})
+        mapping("TRadiobutton", "background", [("active", C_BG)])
+        many("Vertical.TScrollbar", {"background": C_SOFT, "troughcolor": C_BG,
+                                     "bordercolor": C_LINE, "arrowcolor": C_SUB})
+
+    def _lbl(self, parent, text, row, col, **kw):
+        ttk.Label(parent, text=text).grid(row=row, column=col, sticky="w", padx=6, pady=3, **kw)
 
     def _build(self):
-        root = tk.Frame(self, bg=WHITE, padx=14, pady=12)
+        root = ttk.Frame(self, padding=10)
         root.pack(fill="both", expand=True)
 
-        # 底部状态栏（先打包，保证占住底部一条，不被左右栏挤掉）
-        self.status = tk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
-                               bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w")
-        self.status.pack(side="bottom", fill="x", pady=(8, 0))
-
-        # ========== 左侧：配置面板（固定宽度） ==========
-        left = tk.Frame(root, bg=WHITE, width=520)
-        left.pack(side="left", fill="y", padx=(0, 12))
-        left.pack_propagate(False)
-
-        # 引擎卡片
-        eng = self._card(left, "引擎（按固件批次选择）", pady=(0, 10))
+        # 顶部：引擎选择
+        top = ttk.LabelFrame(root, text="引擎（按固件批次选择）", padding=10)
+        top.pack(fill="x", pady=(0, 8))
         self.engine = tk.StringVar(value="python")
-        tk.Radiobutton(eng, text="Python 核心（内置 · v1/v2/re_rand34）",
-                       variable=self.engine, value="python", command=self._on_engine,
-                       bg=WHITE, fg=INK, font=FONT, selectcolor=BLUE,
-                       activebackground=WHITE, anchor="w").grid(row=0, column=0, sticky="w", pady=3)
-        tk.Radiobutton(eng, text="Go 核心（外置 exe · rerand22/34 · MIPS）",
-                       variable=self.engine, value="go", command=self._on_engine,
-                       bg=WHITE, fg=INK, font=FONT, selectcolor=BLUE,
-                       activebackground=WHITE, anchor="w").grid(row=1, column=0, sticky="w", pady=3)
-        self.go_status = tk.Label(eng, text="", bg=WHITE, fg=WARN, font=FONT_SM, anchor="w")
-        self.go_status.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Radiobutton(top, text="Python 核心（内置 · v1/v2/re_rand34）",
+                        variable=self.engine, value="python", command=self._on_engine).grid(
+                            row=0, column=0, sticky="w", padx=6)
+        ttk.Radiobutton(top, text="Go 核心（外置 exe · V1/V2/V3 rerand22/34 · MIPS）",
+                        variable=self.engine, value="go", command=self._on_engine).grid(
+                            row=0, column=1, sticky="w", padx=6)
+        self.go_status = ttk.Label(top, text="", foreground="#7a5c00")
+        self.go_status.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 0))
         self._refresh_go_status()
 
-        # 连接与凭据卡片
-        conn = self._card(left, "连接与凭据", pady=(0, 10))
-        self._flbl(conn, 0, "光猫 IP")
-        self.ip = self._entry(conn, 20); self.ip.insert(0, "192.168.1.1")
-        self.ip.grid(row=0, column=1, sticky="w", pady=3)
-        self._flbl(conn, 1, "HTTP 端口")
-        self.port = self._entry(conn, 10); self.port.insert(0, "80")
-        self.port.grid(row=1, column=1, sticky="w", pady=3)
-        self._flbl(conn, 2, "Telnet 端口")
-        self.tport = self._entry(conn, 10); self.tport.insert(0, "23")
-        self.tport.grid(row=2, column=1, sticky="w", pady=3)
-        self._flbl(conn, 3, "凭据预设")
-        self.preset_var = tk.StringVar(value=CRED_PRESETS[0][0])
-        self.preset = self._dropdown(conn, self.preset_var,
-                                     [p[0] for p in CRED_PRESETS], 27)
-        self.preset.grid(row=3, column=1, columnspan=2, sticky="w", pady=3)
-        self.preset_var.trace_add("write", self._on_preset)
-        self._flbl(conn, 4, "用户名")
-        self.user = self._entry(conn, 22); self.user.insert(0, "CMCCAdmin")
-        self.user.grid(row=4, column=1, sticky="w", pady=3)
-        self._flbl(conn, 5, "密码")
-        self.passwd = self._entry(conn, 22, show="*"); self.passwd.insert(0, "aDm8H%MdA")
-        self.passwd.grid(row=5, column=1, sticky="w", pady=3)
-        self._flbl(conn, 6, "客户端 MAC")
-        self.mac = self._entry(conn, 22)
-        self.mac.grid(row=6, column=1, sticky="w", pady=3)
-        self.btn_mgmt = self._button(conn, "□ 启用管理 MAC", self._toggle_mgmt_mac)
-        self.btn_mgmt.grid(row=6, column=2, sticky="w", padx=(8, 0), pady=3)
-        self._flbl(conn, 7, "设备 MAC")
-        self.devmac = self._entry(conn, 22)
-        self.devmac.grid(row=7, column=1, sticky="w", pady=3)
-        tk.Label(conn, text="客户端 MAC 留空自动探测；报 info error 点「启用管理 MAC」填入通吃值 %s（无需真改网卡）。" % MGMT_MAC,
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left", wraplength=480).grid(
-                     row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        tk.Label(conn, text="✓ 固化后 Telnet 账号固定为 root / Zte521；①的随机账号见右侧日志。",
-                 bg=WHITE, fg=BLUE, font=FONT_SM, anchor="w", wraplength=480).grid(
-                     row=9, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        tk.Label(conn, text="上方「用户名/密码」是 Web 超管账号，与 Telnet 账号不是一回事。",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", wraplength=480).grid(
-                     row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        # 连接 + 凭据
+        conn = ttk.LabelFrame(root, text="连接与凭据", padding=10)
+        conn.pack(fill="x", pady=(0, 8))
+        self._lbl(conn, "光猫 IP", 0, 0)
+        self.ip = ttk.Entry(conn, width=18); self.ip.insert(0, "192.168.1.1")
+        self.ip.grid(row=0, column=1, sticky="w")
+        self._lbl(conn, "HTTP 端口", 0, 2)
+        self.port = ttk.Entry(conn, width=8); self.port.insert(0, "80")
+        self.port.grid(row=0, column=3, sticky="w")
+        self._lbl(conn, "Telnet 端口", 0, 4)
+        self.tport = ttk.Entry(conn, width=8); self.tport.insert(0, "23")
+        self.tport.grid(row=0, column=5, sticky="w")
 
-        # 选项卡片
-        opt = self._card(left, "选项", pady=(0, 10))
+        self._lbl(conn, "凭据预设", 1, 0)
+        self.preset = ttk.Combobox(conn, width=30, state="readonly",
+                                   values=[p[0] for p in CRED_PRESETS])
+        self.preset.current(0)
+        self.preset.grid(row=1, column=1, columnspan=3, sticky="w")
+        self.preset.bind("<<ComboboxSelected>>", self._on_preset)
+        self._lbl(conn, "用户名", 2, 0)
+        self.user = ttk.Entry(conn, width=24); self.user.insert(0, "CMCCAdmin")
+        self.user.grid(row=2, column=1, sticky="w")
+        self._lbl(conn, "密码", 2, 2)
+        self.passwd = ttk.Entry(conn, width=24, show="*"); self.passwd.insert(0, "aDm8H%MdA")
+        self.passwd.grid(row=2, column=3, columnspan=3, sticky="w")
+
+        self._lbl(conn, "客户端 MAC（SendInfo）", 3, 0)
+        self.mac = ttk.Entry(conn, width=24)
+        self.mac.grid(row=3, column=1, sticky="w")
+        self.btn_mgmt = ttk.Button(conn, text="□ 启用管理 MAC", command=self._toggle_mgmt_mac)
+        self.btn_mgmt.grid(row=3, column=2, sticky="w", padx=(4, 0))
+        self._lbl(conn, "设备 MAC（newrand）", 3, 3)
+        self.devmac = ttk.Entry(conn, width=24)
+        self.devmac.grid(row=3, column=4, columnspan=2, sticky="w")
+        ttk.Label(conn,
+                  text="客户端 MAC 留空则自动探测；走隧道/跨网段时填出口网卡 MAC。"
+                       "报 info error 时点「启用管理 MAC」自动填入并锁定中兴通吃值 %s"
+                       "（开/关一键切换，无需真改本机网卡）。" % MGMT_MAC,
+                  foreground="#666").grid(row=4, column=0, columnspan=6, sticky="w", padx=6)
+        ttk.Label(conn,
+                  text="✓ Telnet 账号：固化后固定为  root / Zte521　｜　①开临时 Telnet 时拿到的是随机账号，成功后打印在下方实时日志",
+                  foreground="#1A73E8",
+                  font=("Microsoft YaHei UI", 10, "bold")).grid(
+                      row=5, column=0, columnspan=6, sticky="w", padx=6)
+        ttk.Label(conn,
+                  text="（上方「用户名/密码」是 Web 工厂模式登录用的超管账号，与 Telnet 账号不是一回事。）",
+                  foreground="#5F6368").grid(row=6, column=0, columnspan=6, sticky="w", padx=6)
+
+        # 选项
+        opt = ttk.LabelFrame(root, text="选项", padding=10)
+        opt.pack(fill="x", pady=(0, 8))
+        # 用显式 ✓ / □ 标记，避免不同 ttk 主题把选中态画成叉号
         self.adapt = tk.BooleanVar(value=True)
-        self.chk_adapt = tk.Label(opt, text="", bg=WHITE, font=FONT, anchor="w", cursor="hand2")
-        self.chk_adapt.grid(row=0, column=0, sticky="w", pady=3)
+        self.chk_adapt = ttk.Label(opt, text="", cursor="hand2")
+        self.chk_adapt.grid(row=0, column=0, sticky="w", padx=6)
         self.chk_adapt.bind("<Button-1>", self._toggle_adapt)
         self._refresh_adapt()
-        self._flbl(opt, 1, "Go proof")
-        self.proof_var = tk.StringVar(value="rerand22")
-        self.proof = self._dropdown(opt, self.proof_var, ["rerand22", "rerand34"], 12)
-        self.proof.grid(row=1, column=1, sticky="w", pady=3)
-        self._flbl(opt, 2, "临时用户名")
-        self.tmp_user = self._entry(opt, 22)
-        self.tmp_user.grid(row=2, column=1, sticky="w", pady=3)
-        self._flbl(opt, 3, "临时密码")
-        self.tmp_pass = self._entry(opt, 22, show="*")
-        self.tmp_pass.grid(row=3, column=1, sticky="w", pady=3)
-        tk.Label(opt, text="②失败时报 401/连接被拒时：填①当时拿到的临时账号，点④直接固化，别反复重试。",
-                 bg=WHITE, fg=SUBINK, font=FONT_SM, anchor="w", justify="left", wraplength=480).grid(
-                     row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self._lbl(opt, "Go proof 布局", 0, 2)
+        self.proof = ttk.Combobox(opt, width=10, state="readonly",
+                                  values=["rerand22", "rerand34"])
+        self.proof.current(0)
+        self.proof.grid(row=0, column=3, sticky="w")
+        ttk.Label(opt, text="rerand22=2024/25 固件；rerand34=2026 固件。Go 核心会先自动探测。",
+                  foreground="#666").grid(row=1, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
 
-        # 操作按钮卡片
-        act = self._card(left, "操作")
-        self.btn_temp = self._button(act, "① 开临时 Telnet", lambda: self._run("temp"), True)
-        self.btn_solid = self._button(act, "② 固化（原地重启）", lambda: self._run("solidify"))
-        self.btn_reboot = self._button(act, "③ 固化并重启设备", lambda: self._run("solidify_reboot"))
-        self.btn_escape = self._button(act, "④ 用已有临时账号固化", lambda: self._run("solidify_login"))
-        self.btn_test = self._button(act, "自检", self._self_test)
-        self.btn_temp.grid(row=0, column=0, columnspan=2, sticky="ew", pady=3)
-        self.btn_solid.grid(row=1, column=0, columnspan=2, sticky="ew", pady=3)
-        self.btn_reboot.grid(row=2, column=0, columnspan=2, sticky="ew", pady=3)
-        self.btn_escape.grid(row=3, column=0, columnspan=2, sticky="ew", pady=3)
-        self.btn_test.grid(row=4, column=0, columnspan=2, sticky="ew", pady=3)
-        act.columnconfigure(0, weight=1); act.columnconfigure(1, weight=1)
+        self._lbl(opt, "已有临时账号（②失败时改用）", 2, 0)
+        self._lbl(opt, "用户名", 2, 1)
+        self.tmp_user = ttk.Entry(opt, width=18)
+        self.tmp_user.grid(row=2, column=2, sticky="w")
+        self._lbl(opt, "密码", 2, 3)
+        self.tmp_pass = ttk.Entry(opt, width=18, show="*")
+        self.tmp_pass.grid(row=2, column=4, sticky="w")
+        ttk.Label(opt,
+                  text="工厂通道一台设备通常只能走一次；若②报 401 / 连接被拒，"
+                       "填入①当时拿到的临时账号，点④直接固化，别反复重试。",
+                  foreground="#666").grid(row=3, column=0, columnspan=5, sticky="w", padx=6, pady=(3, 0))
 
-        # ========== 右侧：日志工作区（占满剩余空间） ==========
-        right = tk.Frame(root, bg=WHITE)
-        right.pack(side="right", fill="both", expand=True)
+        # 操作按钮
+        btns = ttk.Frame(root, padding=(0, 2))
+        btns.pack(fill="x", pady=(0, 8))
+        self.btn_temp = ttk.Button(btns, text="① 开临时 Telnet", style="Run.TButton",
+                                   command=lambda: self._run("temp"))
+        self.btn_solid = ttk.Button(btns, text="② 固化（原地重启 telnetd）",
+                                    command=lambda: self._run("solidify"))
+        self.btn_reboot = ttk.Button(btns, text="③ 固化并重启设备",
+                                     command=lambda: self._run("solidify_reboot"))
+        self.btn_escape = ttk.Button(btns, text="④ 用已有临时账号固化",
+                                     command=lambda: self._run("solidify_login"))
+        self.btn_test = ttk.Button(btns, text="自检", command=self._self_test)
+        self.btn_clear = ttk.Button(btns, text="清空日志", command=self._clear_log)
+        self.btn_copy = ttk.Button(btns, text="复制日志", command=self._copy_log)
+        for i, b in enumerate([self.btn_temp, self.btn_solid, self.btn_reboot,
+                               self.btn_escape, self.btn_test, self.btn_clear, self.btn_copy]):
+            b.grid(row=0, column=i, padx=(0, 6), pady=3)
 
-        # 日志工具条
-        bar = tk.Frame(right, bg=WHITE)
-        bar.pack(fill="x", pady=(0, 6))
-        tk.Label(bar, text="运行日志", bg=WHITE, fg=INK, font=FONT_B, anchor="w").pack(side="left")
-        self.btn_copy = self._button(bar, "复制日志", self._copy_log)
-        self.btn_clear = self._button(bar, "清空", self._clear_log)
-        self.btn_copy.pack(side="right", padx=(6, 0))
-        self.btn_clear.pack(side="right")
-
-        # 日志卡片：Text 占满整个右栏高度
-        logcard = tk.Frame(right, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
-        logcard.pack(fill="both", expand=True)
-        self.log = tk.Text(logcard, wrap="word",
-                           font=(LOG_FONT_FAMILY, LOG_FONT_SIZE), bg=WHITE,
-                           fg="#000000", insertbackground="#000000",
-                           highlightbackground=WHITE, highlightthickness=0,
-                           borderwidth=0, selectbackground=BLUE_LT, padx=12, pady=10,
+        # 日志
+        logf = ttk.LabelFrame(root, text="实时日志", padding=6)
+        logf.pack(fill="both", expand=True)
+        self.log = tk.Text(logf, wrap="word", height=16,
+                           font=(LOG_FONT_FAMILY, LOG_FONT_SIZE), background="#FFFFFF",
+                           foreground="#000000", insertbackground="#000000",
+                           highlightbackground="#D0D7DE", highlightthickness=1,
+                           borderwidth=0, selectbackground="#D3E3FD", padx=10, pady=8,
                            spacing1=3, spacing3=3)
-        sb = tk.Scrollbar(logcard, orient="vertical", command=self.log.yview,
-                          bg=SOFT, troughcolor=WHITE, bd=0, highlightthickness=0)
+        sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self._apply_log_tags()
+        _lf = (LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold")
+        self.log.tag_config("err", foreground="#CF222E", font=_lf)
+        self.log.tag_config("ok", foreground="#1A7F37", font=_lf)
+        self.log.tag_config("cmd", foreground="#2563EB", font=_lf)
 
-    def _apply_log_tags(self):
-        """日志 tag 用深色 + 加粗，字号跟随基础字体。"""
-        self.log.tag_config("err", foreground=ERR_RED, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
-        self.log.tag_config("ok", foreground=OK_GREEN, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
-        self.log.tag_config("cmd", foreground=BLUE, font=(LOG_FONT_FAMILY, LOG_FONT_SIZE, "bold"))
+        self.status = ttk.Label(root, text="就绪  ·  仅用于你自己的设备；写 flash / 上传固件时严禁断电",
+                                foreground="#5F6368")
+        self.status.pack(anchor="w", pady=(6, 0))
 
     # ---------------- 事件 ----------------
-    def _on_preset(self, *_):
-        label = self.preset_var.get()
-        for name, u, p in CRED_PRESETS:
-            if name == label:
-                self.user.delete(0, "end"); self.user.insert(0, u)
-                self.passwd.delete(0, "end"); self.passwd.insert(0, p)
-                break
+    def _on_preset(self, _=None):
+        idx = self.preset.current()
+        _, u, p = CRED_PRESETS[idx]
+        self.user.delete(0, "end"); self.user.insert(0, u)
+        self.passwd.delete(0, "end"); self.passwd.insert(0, p)
 
     def _refresh_adapt(self):
         """勾选=✓，未勾选=□；Go 核心下该选项无效但保留可见。"""
         mark = "✓" if self.adapt.get() else "□"
         suffix = "" if self.engine.get() == "python" else "  〔仅 Python 核心生效〕"
-        color = INK if self.adapt.get() else SUBINK
+        color = "#222" if self.adapt.get() else "#666"
         if self.engine.get() != "python":
-            color = "#9AA0A6"
+            color = "#999"
         self.chk_adapt.configure(
             text="%s 新固件适配模式（2024-10+，Python 核心）%s" % (mark, suffix),
-            fg=color)
+            foreground=color)
 
     def _toggle_adapt(self, _=None):
         if self.engine.get() != "python":
@@ -387,18 +403,18 @@ class App(tk.Tk):
         self._refresh_go_status()
         eng = self.engine.get()
         self._refresh_adapt()
-        self.proof.configure(state="normal" if eng == "go" else "disabled")
+        self.proof.configure(state="readonly" if eng == "go" else "disabled")
         self.btn_escape.configure(state="normal" if eng == "python" else "disabled")
         self._log("[引擎] 已切换为 %s 核心" % ("Python" if eng == "python" else "Go"), "cmd")
 
     def _refresh_go_status(self):
         path = go_exe_path()
         if os.path.isfile(path):
-            self.go_status.configure(text="Go 引擎可用：%s" % path, fg=OK_GREEN)
+            self.go_status.configure(text="Go 引擎可用：%s" % path, foreground="#1e7a34")
         else:
             self.go_status.configure(
                 text="Go 引擎 exe 未找到（%s）；请用 GitHub Actions 的 build-gui 编译，或只用 Python 核心。" % path,
-                fg=ERR_RED)
+                foreground="#c0392b")
 
     def _set_busy(self, busy):
         self.busy = busy
@@ -505,7 +521,7 @@ class App(tk.Tk):
             cmd += ["--pass", self.passwd.get()]
         if self.mac.get().strip():
             cmd += ["-m", self.mac.get().strip()]
-        cmd += ["--proof", self.proof_var.get()]
+        cmd += ["--proof", self.proof.get()]
         if action == "solidify":
             cmd += ["--telnet"]
         elif action == "solidify_reboot":

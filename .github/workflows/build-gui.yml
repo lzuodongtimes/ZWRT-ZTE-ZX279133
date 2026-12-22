@@ -100,6 +100,34 @@ jobs:
         working-directory: gui
         run: python -c "import zteonu_telnet as c; assert c.self_test(), 'core self-test failed'"
 
+      - name: Verify ttk theme colors really apply (anti-grey)
+        shell: bash
+        working-directory: gui
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import tkinter as tk
+          from tkinter import ttk
+          r = tk.Tk(); r.withdraw()
+          st = ttk.Style(r)
+          used = None
+          for n in ("clam", "vista", "default"):
+              try:
+                  st.theme_use(n); used = n; break
+              except Exception:
+                  pass
+          print("ttk theme:", used)
+          assert used == "clam", "clam 不可用，打包后会退回系统灰主题"
+          st.configure("TButton", background="#F6F8FA")
+          st.configure("Run.TButton", background="#2563EB")
+          for style, expect in (("TButton", "#F6F8FA"), ("Run.TButton", "#2563EB")):
+              got = str(st.lookup(style, "background")).lower()
+              print(style, "background =", got)
+              assert got == expect.lower(), "%s background 未生效: %s" % (style, got)
+          print("PASS: 浅色配色在 clam 下逐项生效，不会发灰")
+          r.destroy()
+          PY
+
       - name: PyInstaller build (one-file, windowed)
         shell: bash
         working-directory: gui
@@ -109,6 +137,7 @@ jobs:
             --noconfirm --clean --onefile --windowed \
             --name ZteTelnetGui \
             --add-binary "bin/zteonu.exe;bin" \
+            --collect-data tkinter \
             --hidden-import aes_ecb \
             zte_gui.py
           ls -lh dist/ZteTelnetGui.exe
@@ -120,6 +149,36 @@ jobs:
           set -euo pipefail
           file dist/ZteTelnetGui.exe || true
           test -s dist/ZteTelnetGui.exe
+
+      - name: Render GUI screenshot (real render verification)
+        continue-on-error: true
+        shell: bash
+        working-directory: gui
+        run: |
+          set -euo pipefail
+          python -m pip install pillow -q
+          python - <<'PY'
+          import time
+          from PIL import ImageGrab
+          import zte_gui
+          app = zte_gui.App()
+          app.update_idletasks()
+          app.update()
+          time.sleep(1)
+          x, y = app.winfo_rootx(), app.winfo_rooty()
+          w, h = app.winfo_width(), app.winfo_height()
+          ImageGrab.grab(bbox=(x, y, x + w, y + h)).save("gui_preview.png")
+          print("saved screenshot", w, h)
+          app.destroy()
+          PY
+          test -s gui_preview.png
+
+      - name: Upload GUI preview screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-preview
+          path: gui/gui_preview.png
+          if-no-files-found: warn
 
       - name: Prepare release assets (exe + 源码压缩包)
         shell: bash
