@@ -295,6 +295,13 @@ jobs:
         run: |
           set -euo pipefail
           cd /tmp/g100s
+
+          # 覆盖上游随附工具：luci feed 已漂移到 0ffd5559（wireless.js f52bb324），
+          # 用本仓库 overlay 里更新过哈希闸门的无线脚本与补丁替换上游同名文件。
+          if [ -d "$GITHUB_WORKSPACE/.github/overlay/tools/g100s-17n3" ]; then
+            cp -a "$GITHUB_WORKSPACE/.github/overlay/tools/g100s-17n3/." tools/g100s-17n3/
+          fi
+
           python3 -B scripts/zwrt/prepare-ksmbd.py --root "$PWD"
           tools/g100s-17n3/prepare-cpufreq.sh
           tools/g100s-17n3/prepare-luci-wireless.sh
