@@ -300,6 +300,7 @@ jobs:
           # 用本仓库 overlay 里更新过哈希闸门的无线脚本与补丁替换上游同名文件。
           if [ -d "$GITHUB_WORKSPACE/.github/overlay/tools/g100s-17n3" ]; then
             cp -a "$GITHUB_WORKSPACE/.github/overlay/tools/g100s-17n3/." tools/g100s-17n3/
+            chmod +x tools/g100s-17n3/prepare-luci-wireless.sh
           fi
 
           python3 -B scripts/zwrt/prepare-ksmbd.py --root "$PWD"
