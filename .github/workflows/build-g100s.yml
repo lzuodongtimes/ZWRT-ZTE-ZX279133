@@ -305,13 +305,36 @@ jobs:
           test -x "$go_root/bin/go"
           echo 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="'"$go_root"'"' > "$RUNNER_TEMP/go.config"
           tools/g100s-17n3/prepare-dual-profile.sh "$RUNNER_TEMP/g100.config" "$RUNNER_TEMP/go.config"
+
+          # 上游 v4.3 起 prepare-dual-profile.sh 只给 2 个机型写种子（g100s-17n3 / g100p-17n6），
+          # 256M（zte_g100p-17n3-256m）被移出种子，但设备定义与 DTS 仍在树内。
+          # 本仓库维持全机型：凡是上游仍有 define Device 定义、而种子未选中的机型，显式补回选择项。
+          DEVICE_MKS=$(ls target/linux/zte/image/*.mk target/linux/zte/image/boards/*/*.mk 2>/dev/null || true)
+          : > "$RUNNER_TEMP/want-devices.txt"
+          for dev in zte_g100s-17n3 zte_g100p-17n3-256m zte_g100p-17n6
+          do
+            if grep -hq "^define Device/${dev}$" $DEVICE_MKS
+            then
+              if ! grep -Fxq "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" "$RUNNER_TEMP/g100.config"
+              then
+                echo "补回机型选择：$dev"
+                echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" >> "$RUNNER_TEMP/g100.config"
+              fi
+              echo "$dev" >> "$RUNNER_TEMP/want-devices.txt"
+            else
+              echo "::warning::上游已无 $dev 的设备定义，本机型本轮跳过"
+            fi
+          done
+          echo "== 本轮目标机型 =="; cat "$RUNNER_TEMP/want-devices.txt"
+
           cp "$RUNNER_TEMP/g100.config" .config
           make defconfig
 
-          for dev in zte_g100s-17n3 zte_g100p-17n3-256m zte_g100p-17n6
+          while read -r dev
           do
+            [ -n "$dev" ] || continue
             grep -Fxq "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config || { echo "::error::机型 $dev 未生效"; exit 1; }
-          done
+          done < "$RUNNER_TEMP/want-devices.txt"
           grep -Fxq "CONFIG_TARGET_MULTI_PROFILE=y" .config || { echo "::error::缺少多 profile 配置"; exit 1; }
 
       - name: Download sources, compile and collect firmware
