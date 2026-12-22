@@ -22,7 +22,7 @@ from tkinter import messagebox, ttk
 
 import zteonu_telnet as core
 
-APP_TITLE = "ZTE 光猫 Telnet 工具箱  ·  ZX279133 统一前端"
+APP_TITLE = "ZTE 光猫 Telnet 工具箱"
 VERSION = "4.0.0"
 LOG_FONT_FAMILY = "Microsoft YaHei UI"   # 中文不 fallback 发虚
 LOG_FONT_SIZE = 13                       # 日志大字，够清楚
@@ -47,6 +47,10 @@ def go_exe_path():
     """Go 引擎可执行文件：打包后在 _MEIPASS/bin，源码旁在 ./bin。"""
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, "bin", "zteonu.exe")
+
+
+# 这些控件自己要用滚轮（下拉框改选项），整页滚动时让它们优先
+WHEEL_SELF = (ttk.Combobox,) + ((ttk.Spinbox,) if hasattr(ttk, "Spinbox") else ())
 
 
 class LogPipe(threading.Thread):
@@ -108,8 +112,12 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1000x780")
-        self.minsize(900, 700)
+        # 初始尺寸按屏幕可用高度收，剩下的靠右侧滚动条看（高分屏缩放时不再被裁掉）
+        scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        win_w = min(1000, max(820, scr_w - 160))
+        win_h = min(860, max(560, scr_h - 160))
+        self.geometry("%dx%d" % (win_w, win_h))
+        self.minsize(760, 480)
 
         self.logq = queue.Queue()
         self.busy = False
@@ -124,6 +132,7 @@ class App(tk.Tk):
 
         self._style()
         self._build()
+        self._autosize()
         self.after(120, self._drain_log)
 
     # ---------------- 界面 ----------------
@@ -221,8 +230,24 @@ class App(tk.Tk):
         ttk.Label(parent, text=text).grid(row=row, column=col, sticky="w", padx=6, pady=3, **kw)
 
     def _build(self):
-        root = ttk.Frame(self, padding=10)
-        root.pack(fill="both", expand=True)
+        # 整个页面塞进 Canvas：内容比窗口高时，右侧出现滚动条，可以从头滚到底（含最下方日志）
+        outer = ttk.Frame(self)
+        outer.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(outer, background="#FFFFFF", highlightthickness=0,
+                                borderwidth=0, takefocus=0)
+        self.vsb = ttk.Scrollbar(outer, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.vsb.set)
+        self.vsb.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        root = ttk.Frame(self.canvas, padding=10)
+        self._inner = root
+        self._win = self.canvas.create_window((0, 0), window=root, anchor="nw")
+        root.bind("<Configure>", self._on_inner_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.bind_all("<Button-4>", self._on_wheel)
+        self.bind_all("<Button-5>", self._on_wheel)
 
         # 顶部：引擎选择
         top = ttk.LabelFrame(root, text="引擎（按固件批次选择）", padding=10)
@@ -420,11 +445,65 @@ class App(tk.Tk):
         self.btn_escape.configure(state="normal" if eng == "python" else "disabled")
         self._log("[引擎] 已切换为 %s 核心" % ("Python" if eng == "python" else "Go"), "cmd")
 
+    # ---------------- 整页滚动 ----------------
+    def _autosize(self):
+        """按内容实际高度定窗口大小：装得下就一次显示全，装不下就靠右侧滚动条。"""
+        try:
+            self.update_idletasks()
+            need_w = self._inner.winfo_reqwidth() + 28
+            need_h = self._inner.winfo_reqheight() + 8
+            scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
+            win_w = min(max(1000, need_w), max(820, scr_w - 80))
+            win_h = min(max(620, need_h), max(520, scr_h - 120))
+            self.geometry("%dx%d" % (win_w, win_h))
+        except Exception:
+            pass
+
+    def _on_inner_configure(self, _=None):
+        """内容尺寸变了就刷新可滚动范围。"""
+        try:
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        except Exception:
+            pass
+
+    def _on_canvas_configure(self, event):
+        """视口变化：内容宽度跟随窗口；比视口矮时撑满高度，日志区仍可继续拉伸。"""
+        try:
+            need = self._inner.winfo_reqheight()
+            self.canvas.itemconfigure(self._win, width=event.width,
+                                      height=max(event.height, need))
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        except Exception:
+            pass
+
+    def _on_wheel(self, event):
+        """滚轮滚整页；指针在日志框 / 下拉框上时交给控件自己处理。"""
+        w = self.winfo_containing(event.x_root, event.y_root)
+        while w is not None:
+            if w is self.log or isinstance(w, WHEEL_SELF):
+                return None
+            w = getattr(w, "master", None)
+        first, last = self.canvas.yview()
+        if first <= 0.0 and last >= 1.0:      # 内容装得下，整页不用滚
+            return None
+        num = getattr(event, "num", None)
+        if num == 4:
+            step = -1
+        elif num == 5:
+            step = 1
+        else:
+            step = -1 if getattr(event, "delta", 0) > 0 else 1
+        self.canvas.yview_scroll(step * 3, "units")
+        return "break"
+
     def _refresh_go_status(self):
         path = go_exe_path()
         if os.path.isfile(path):
-            self.go_status.configure(text="Go 引擎可用：%s" % path, foreground="#1e7a34")
+            # 找得到就静默可用，不再显示「Go 引擎可用：<临时路径>」这句
+            self.go_status.configure(text="")
+            self.go_status.grid_remove()
         else:
+            self.go_status.grid()
             self.go_status.configure(
                 text="Go 引擎 exe 未找到（%s）；请用 GitHub Actions 的 build-gui 编译，或只用 Python 核心。" % path,
                 foreground="#c0392b")
