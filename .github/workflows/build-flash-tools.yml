@@ -6,7 +6,8 @@ name: 【中兴免拆刷机工具】三大独立项目自动编译
 #  3) g7615av5-tools-  <- vhu231/ZWRT-G7615AV5        (G7615AV5 免拆工具包 + 预编译固件)
 # 每 6 小时（UTC 0/6/12/18 点）各自检测上游 HEAD：有更新才编译，无更新跳过。
 # 手动触发、或本 workflow 有 push 时，三条线全部强制编译。
-# 每个 Release 只保留 1 个产物压缩包 + 1 个源码快照，上游删库也能还原。
+# 刷机产物逐文件平铺发布（点开即下载，无需解压）；仅保留 1 个源码快照 tar.gz 供上游删库还原。
+# G7615AV5 一键 .bat/.py 强依赖目录结构，额外提供 1 个整套工具 zip；固件本身仍单文件发布。
 
 on:
   workflow_dispatch: {}
@@ -124,7 +125,7 @@ jobs:
           done
           ls -lh ../../build-f7005/
 
-      - name: Package assets and source snapshot
+      - name: Prepare direct files and source snapshot
         if: env.SHOULD_BUILD == 'true'
         shell: bash
         run: |
@@ -133,9 +134,7 @@ jobs:
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-f7005
-          cp -a src/flash-script build-f7005/flash-script
-          (cd build-f7005 && tar -czf "../release-f7005/f7005-bootweb-tools-${SHORT_SHA}.tar.gz" \
-              bootweb-f7005-*-ubi.img offline-verification.json flash-script)
+          cp -a build-f7005/bootweb-f7005-*-ubi.img build-f7005/offline-verification.json release-f7005/
           cat > src/SOURCES.txt <<SOURCES_EOF
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
@@ -143,11 +142,41 @@ jobs:
           编译脚本: .github/workflows/build-flash-tools.yml
 
           镜像按 U-Boot 指纹绑定，N19 / N22 两个已知指纹各出一个 img；
+          安装 bootweb 所需的 flash-script/ 在本源码快照内。
           其余批次需先用 flash-script/boards.py 的 known_bases 或实测指纹重新构建。
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
           tar -czf "release-f7005/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          python3 scripts/gen-supported-models.py \
+            --source "traceless/zte133-flash" --sha "$UPSTREAM_SHA" \
+            --readme src/README.md --boards src/flash-script/boards.py \
+            --out release-f7005/SUPPORTED-MODELS.txt \
+            --summary-out release-f7005/MODELS_SUMMARY.txt
+          {
+            echo "MODELS_SUMMARY<<MODELS_EOF"
+            cat release-f7005/MODELS_SUMMARY.txt
+            echo "MODELS_EOF"
+          } >> "$GITHUB_ENV"
           ls -lh release-f7005/
+
+      - name: Remove previous archive assets
+        if: env.SHOULD_BUILD == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id // empty' 2>/dev/null || true)
+          [ -n "$REL" ] || exit 0
+          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
+            NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
+            case "$NAME" in
+              f7005-bootweb-tools-*.tar.gz)
+                echo "remove stale asset: $NAME"
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
+            esac
+          done
 
       - name: Publish release
         if: env.SHOULD_BUILD == 'true'
@@ -156,15 +185,24 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: F7005 bootweb 免拆工具 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
           body: |
-            `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像 + 全套管刷脚本。
+            `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像，单文件直接下载。
 
-            - `f7005-bootweb-tools-*.tar.gz`：两个已知 U-Boot 指纹（N19 / N22）的 `bootweb-f7005-*-ubi.img`、离线校验报告、`flash-script/` 全套工具。
-            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
-            - bootweb 镜像按 `0x0..0x20000` 指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
+            - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：N19 / N22 两个已知 U-Boot 指纹对应的 bootweb 镜像，按本机 `0x0..0x20000` SHA256 选对应文件下载。
+            - `offline-verification.json`：离线校验报告。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照（含安装用 `flash-script/`）+ 本编译脚本，上游删库也能还原。
+            - 镜像按指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
 
+            ## 支持的具体光猫型号（编译时从上游自动生成，随源码更新）
+            ${{ env.MODELS_SUMMARY }}
+            完整支持范围与上游原文摘录见附件 `SUPPORTED-MODELS.txt`（另含安装用 `flash-script/` 的源码快照）。
+
             upstream_sha: ${{ env.UPSTREAM_SHA }}
-          files: release-f7005/*.tar.gz
+          files: |
+            release-f7005/bootweb-f7005-*-ubi.img
+            release-f7005/offline-verification.json
+            release-f7005/SUPPORTED-MODELS.txt
+            release-f7005/source-${{ env.SHORT_SHA }}.tar.gz
 
   # ------------------------------------------------------------------
   # 2. lhx11187/ZTE-BootWeb: ZX279131/132 裸机恢复台 + Windows 一键工具
@@ -250,7 +288,7 @@ jobs:
           make -C src dist
           ls -lh src/dist/
 
-      - name: Package assets and source snapshot
+      - name: Prepare direct files and source snapshot
         if: env.SHOULD_BUILD == 'true'
         shell: bash
         run: |
@@ -259,7 +297,19 @@ jobs:
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-ztebw
-          tar -czf "release-ztebw/zte-bootweb-dist-${SHORT_SHA}.tar.gz" -C src/dist .
+          cp -a src/dist/bootweb.uImage src/dist/bootweb-g7615.uImage \
+                src/dist/zx_bootweb_ctl src/dist/zx_bootweb_ctl_port release-ztebw/
+          # Windows GUI exe 已内嵌全部 payload，单独下载即可双击运行
+          python3 - <<'PY'
+          import zipfile, pathlib
+          z = zipfile.ZipFile("src/dist/ZTE-BootWeb-Windows刷机工具.zip")
+          for name in z.namelist():
+              if name.endswith("ZTE-BootWeb刷机工具.exe"):
+                  pathlib.Path("release-ztebw/ZTE-BootWeb刷机工具.exe").write_bytes(z.read(name))
+                  break
+          else:
+              raise SystemExit("GUI exe not found in upstream zip")
+          PY
           cat > src/SOURCES.txt <<SOURCES_EOF
           ZTE-BootWeb 免拆恢复台源码快照
           构建日期(UTC): ${BUILD_DATE}
@@ -271,7 +321,36 @@ jobs:
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
           tar -czf "release-ztebw/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          python3 scripts/gen-supported-models.py \
+            --source "lhx11187/ZTE-BootWeb" --sha "$UPSTREAM_SHA" \
+            --readme src/README.md \
+            --out release-ztebw/SUPPORTED-MODELS.txt \
+            --summary-out release-ztebw/MODELS_SUMMARY.txt
+          {
+            echo "MODELS_SUMMARY<<MODELS_EOF"
+            cat release-ztebw/MODELS_SUMMARY.txt
+            echo "MODELS_EOF"
+          } >> "$GITHUB_ENV"
           ls -lh release-ztebw/
+
+      - name: Remove previous archive assets
+        if: env.SHOULD_BUILD == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id // empty' 2>/dev/null || true)
+          [ -n "$REL" ] || exit 0
+          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
+            NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
+            case "$NAME" in
+              zte-bootweb-dist-*.tar.gz|ZTE-BootWeb-Windows*.zip)
+                echo "remove stale asset: $NAME"
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
+            esac
+          done
 
       - name: Publish release
         if: env.SHOULD_BUILD == 'true'
@@ -280,15 +359,29 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: ZTE-BootWeb 免拆恢复台 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
           body: |
-            `lhx11187/ZTE-BootWeb` 自动编译产物：ZX279131 / ZX279132 免拆裸机恢复台 + Windows 一键刷机工具。
+            `lhx11187/ZTE-BootWeb` 自动编译产物：ZX279131 / ZX279132 免拆裸机恢复台 + Windows 一键刷机工具，单文件直接下载。
 
-            - `zte-bootweb-dist-*.tar.gz`：`bootweb.uImage`、`bootweb-g7615.uImage`、`zx_bootweb_ctl*` 与 Windows 一键刷机工具包。
-            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
-            - 仅适用 ZX279131 / ZX279132 对应机型，严禁跨芯片/跨机型刷写；首次刷机务必先在恢复台逐分区备份。
+            - `ZTE-BootWeb刷机工具.exe`：Windows 图形一键刷入 BootWeb（已内嵌全部 payload，双击即用，无需解压）。
+            - `bootweb.uImage`：ZX279131（F7610 / F7610U / F4610U / F7610M0）恢复台镜像。
+            - `bootweb-g7615.uImage`：ZX279132（G7615 / HX5-FM1Pro）恢复台镜像。
+            - `zx_bootweb_ctl` / `zx_bootweb_ctl_port`：设备端管理控制程序。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原（附 bat / PowerShell 备选安装脚本）。
+            - 仅适用 ZX279131 / ZX279132 对应机型，**不支持 ZX279133**，严禁跨芯片/跨机型刷写；首次刷机务必先在恢复台逐分区备份。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
 
+            ## 支持的具体光猫型号（编译时从上游自动生成，随源码更新）
+            ${{ env.MODELS_SUMMARY }}
+            完整支持范围与「不支持 ZX279133」等上游原文摘录见附件 `SUPPORTED-MODELS.txt`。
+
             upstream_sha: ${{ env.UPSTREAM_SHA }}
-          files: release-ztebw/*.tar.gz
+          files: |
+            release-ztebw/ZTE-BootWeb刷机工具.exe
+            release-ztebw/bootweb.uImage
+            release-ztebw/bootweb-g7615.uImage
+            release-ztebw/zx_bootweb_ctl
+            release-ztebw/zx_bootweb_ctl_port
+            release-ztebw/SUPPORTED-MODELS.txt
+            release-ztebw/source-${{ env.SHORT_SHA }}.tar.gz
 
   # ------------------------------------------------------------------
   # 3. vhu231/ZWRT-G7615AV5: G7615AV5 免拆工具包 + 板载 C 工具编译 + 预编译固件
@@ -356,7 +449,7 @@ jobs:
           file built-tools/*
           ls -lh built-tools/
 
-      - name: Package toolkit and source snapshot
+      - name: Prepare direct files, onekey zip and source snapshot
         if: env.SHOULD_BUILD == 'true'
         shell: bash
         run: |
@@ -364,11 +457,28 @@ jobs:
           BUILD_DATE=$(date -u +%Y.%m.%d)
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
-          mkdir -p release-g7615/payload
-          cp -a src/firmware src/tools src/scripts src/*.bat built-tools release-g7615/payload/
-          tar -czf "release-g7615/g7615av5-toolkit-${SHORT_SHA}.tar.gz" \
-              -C release-g7615/payload .
-          rm -rf release-g7615/payload
+          mkdir -p release-g7615 stage-onekey
+          # 直接单文件下载：固件 / Windows 工具 / 板载程序
+          cp -a src/firmware/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin \
+                src/firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb \
+                src/firmware/sha256sums \
+                src/firmware/lite/zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin \
+                src/tools/ZTE-BootWeb刷机工具.exe src/tools/zteOnu.exe \
+                src/tools/bootweb-g7615av5.uImage \
+                built-tools/mtd_flash_aarch64 built-tools/zte_boot \
+                release-g7615/
+          cp -a src/firmware/lite/sha256sums release-g7615/sha256sums-lite.txt
+          # 一键 .bat/.py 强依赖目录结构，单独打一个保持目录的 zip
+          cp -a src/firmware src/tools src/scripts src/*.bat stage-onekey/
+          python3 - <<'PY'
+          import zipfile, pathlib, os
+          out = "release-g7615/g7615av5-onekey-%s.zip" % os.environ["SHORT_SHA"]
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(pathlib.Path("stage-onekey").rglob("*")):
+                  if p.is_file():
+                      z.write(p, p.relative_to("stage-onekey").as_posix())
+          PY
+          rm -rf stage-onekey
           cat > src/SOURCES.txt <<SOURCES_EOF
           G7615AV5 免拆工具包 + 预编译固件源码快照
           构建日期(UTC): ${BUILD_DATE}
@@ -376,13 +486,42 @@ jobs:
           编译脚本: .github/workflows/build-flash-tools.yml
 
           本包打包上游 firmware/ tools/ scripts/ 与一键 .bat，
-          并用 aarch64-linux-gnu-gcc 重新编译 tools/mtd_flash.c 与 tools/zte_boot.c
-          （见压缩包内 built-tools/）。完整 OpenWrt 固件编译见上游自身 workflow。
+          并用 aarch64-linux-gnu-gcc 重新编译 tools/mtd_flash.c 与 tools/zte_boot.c。
+          完整 OpenWrt 固件编译见上游自身 workflow。
           仅限 ZTE ZXHN G7615AV5 (vid=104)，严禁跨机型刷写。
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
           tar -czf "release-g7615/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          python3 scripts/gen-supported-models.py \
+            --source "vhu231/ZWRT-G7615AV5" --sha "$UPSTREAM_SHA" \
+            --readme src/README.md \
+            --out release-g7615/SUPPORTED-MODELS.txt \
+            --summary-out release-g7615/MODELS_SUMMARY.txt
+          {
+            echo "MODELS_SUMMARY<<MODELS_EOF"
+            cat release-g7615/MODELS_SUMMARY.txt
+            echo "MODELS_EOF"
+          } >> "$GITHUB_ENV"
           ls -lh release-g7615/
+
+      - name: Remove previous archive assets
+        if: env.SHOULD_BUILD == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id // empty' 2>/dev/null || true)
+          [ -n "$REL" ] || exit 0
+          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
+            NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
+            case "$NAME" in
+              g7615av5-toolkit-*.tar.gz)
+                echo "remove stale asset: $NAME"
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
+            esac
+          done
 
       - name: Publish release
         if: env.SHOULD_BUILD == 'true'
@@ -391,12 +530,34 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: G7615AV5 免拆工具包 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
           body: |
-            `vhu231/ZWRT-G7615AV5` 自动编译与打包产物：G7615AV5 免拆备份/刷机套件 + 预编译固件。
+            `vhu231/ZWRT-G7615AV5` 自动编译与打包产物：G7615AV5 免拆备份/刷机套件，固件与工具单文件直接下载。
 
-            - `g7615av5-toolkit-*.tar.gz`：`firmware/`（Full / Lite / initramfs）、`tools/`、`scripts/`、一键 `.bat`，以及用 aarch64 交叉编译器重编的 `built-tools/mtd_flash_aarch64`、`built-tools/zte_boot`。
+            - `zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin`：正式版固件（Full）。
+            - `zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin`：Lite 版固件。
+            - `zwrt-zte-zx279133-zte_g7615av5-initramfs.itb`：内存启动包（首刷/恢复用）。
+            - `ZTE-BootWeb刷机工具.exe` / `zteOnu.exe` / `bootweb-g7615av5.uImage`：Windows 刷机与 BootWeb 相关程序。
+            - `mtd_flash_aarch64` / `zte_boot`：aarch64 交叉编译重编的板载程序。
+            - `g7615av5-onekey-*.zip`：仅此一份压缩包，含一键 `.bat` 及依赖的 `scripts/ tools/ firmware/` 目录结构（一键脚本必须保持目录，无法平铺）。
             - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
             - 仅限 ZTE ZXHN G7615AV5（移动 `vid=104`），严禁跨机型刷写；刷机前务必做全分区备份，严禁断电。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
 
+            ## 支持的具体光猫型号（编译时从上游自动生成，随源码更新）
+            ${{ env.MODELS_SUMMARY }}
+            完整支持范围、兼容批次与上游原文摘录见附件 `SUPPORTED-MODELS.txt`。
+
             upstream_sha: ${{ env.UPSTREAM_SHA }}
-          files: release-g7615/*.tar.gz
+          files: |
+            release-g7615/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+            release-g7615/zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin
+            release-g7615/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb
+            release-g7615/sha256sums
+            release-g7615/sha256sums-lite.txt
+            release-g7615/ZTE-BootWeb刷机工具.exe
+            release-g7615/zteOnu.exe
+            release-g7615/bootweb-g7615av5.uImage
+            release-g7615/mtd_flash_aarch64
+            release-g7615/zte_boot
+            release-g7615/g7615av5-onekey-${{ env.SHORT_SHA }}.zip
+            release-g7615/SUPPORTED-MODELS.txt
+            release-g7615/source-${{ env.SHORT_SHA }}.tar.gz
