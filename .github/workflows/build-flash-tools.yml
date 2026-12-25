@@ -111,8 +111,8 @@ jobs:
           set -euo pipefail
           cd src/bootweb
           python3 tools/verify.py
-          mkdir -p ../out ../../release-f7005
-          cp .build/offline-verification.json ../../release-f7005/offline-verification.json
+          mkdir -p ../out ../../build-f7005
+          cp .build/offline-verification.json ../../build-f7005/offline-verification.json
           for BASE in "$BASE_N19" "$BASE_N22"; do
             TAG=${BASE:0:8}
             echo "=== build bootweb for base $TAG ==="
@@ -120,9 +120,9 @@ jobs:
             python3 tools/mk_f7005_img.py \
               --out "../out/bootweb-f7005-${TAG}-ubi.img"
             cp "../out/bootweb-f7005-${TAG}-ubi.img" \
-               "../../release-f7005/bootweb-f7005-${TAG}-ubi.img"
+               "../../build-f7005/bootweb-f7005-${TAG}-ubi.img"
           done
-          ls -lh ../../release-f7005/
+          ls -lh ../../build-f7005/
 
       - name: Package assets and source snapshot
         if: env.SHOULD_BUILD == 'true'
@@ -132,11 +132,10 @@ jobs:
           BUILD_DATE=$(date -u +%Y.%m.%d)
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
-          cp -a src/flash-script release-f7005/flash-script
-          tar -czf "release-f7005/f7005-bootweb-tools-${SHORT_SHA}.tar.gz" \
-              -C release-f7005 bootweb-f7005-*-ubi.img offline-verification.json flash-script
-          rm -rf release-f7005/flash-script release-f7005/bootweb-f7005-*-ubi.img \
-                 release-f7005/offline-verification.json
+          mkdir -p release-f7005
+          cp -a src/flash-script build-f7005/flash-script
+          (cd build-f7005 && tar -czf "../release-f7005/f7005-bootweb-tools-${SHORT_SHA}.tar.gz" \
+              bootweb-f7005-*-ubi.img offline-verification.json flash-script)
           cat > src/SOURCES.txt <<SOURCES_EOF
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
