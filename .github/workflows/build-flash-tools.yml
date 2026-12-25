@@ -83,6 +83,13 @@ jobs:
           git clone --depth=1 "$UPSTREAM" src
           echo "cloned $(git -C src rev-parse --short=8 HEAD)"
 
+      - name: Apply bootstrap bugfix patch
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/patch-bootstrap.py --src src/flash-script
+
       - name: Prepare Zig 0.14.1 and lwIP 2.2.0 (pinned)
         if: env.SHOULD_BUILD == 'true'
         shell: bash
@@ -139,7 +146,10 @@ jobs:
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
           上游: traceless/zte133-flash @ ${UPSTREAM_SHA}
-          编译脚本: .github/workflows/build-flash-tools.yml, package-bootweb.py
+          编译脚本: .github/workflows/build-flash-tools.yml, package-bootweb.py, patch-bootstrap.py
+          已应用 patch-bootstrap.py 修复：mtd_writable 优先读 sysfs flags（修自检
+          "whole flash 可写=NO" 误判）、Device 初始化确保 /tmp/mtdrw 就位、
+          boards.detect 不再把原厂 F7005 的 kernel1 布局误判为 SG350H。
 
           镜像按 U-Boot 指纹绑定，按本机 0x0..0x20000 SHA256 校验：
             bootweb-f7005-becab8d8-ubi.img : SHA256 ${BASE_N19}
@@ -150,6 +160,7 @@ jobs:
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
           cp scripts/package-bootweb.py src/package-bootweb.py
+          cp scripts/patch-bootstrap.py src/patch-bootstrap.py
           tar -czf "release-f7005/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
           python3 scripts/gen-supported-models.py \
             --source "traceless/zte133-flash" --sha "$UPSTREAM_SHA" \
@@ -213,6 +224,9 @@ jobs:
               - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：F7005MV3 镜像，对应 U-Boot 指纹前 8 位 `becab8d8` / `8b8a9c40`。先跑菜单 `[1] 自检`，**只保留匹配的那一个**；精确 SHA256 对照见 `SUPPORTED-MODELS.txt`；
               - `offline-verification.json` 离线校验报告、`SUPPORTED-MODELS.txt`、`README.txt` 使用说明。
               解压后直接运行 `python bootweb_menu.py`，无需再下载或合并任何文件。
+            - 已应用 `patch-bootstrap.py` 修复上游自检误判：`mtd_writable` 优先读 sysfs flags
+              （原厂 F7005 `flags=0x400` 不再被误报「whole flash 可写=NO」）、会话初始化自动确保
+              `/tmp/mtdrw` 就位、`boards.detect` 不再把原厂 F7005 的 `kernel1` 布局误判为 SG350H。
             - `SUPPORTED-MODELS.txt`：支持的具体光猫型号与镜像指纹对照（单独发布，便于不下载 zip 直接查看）。
             - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译/打包脚本，上游删库也能还原。
             - 镜像按指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
