@@ -336,7 +336,11 @@ jobs:
           echo "== 本轮目标机型 =="; cat "$RUNNER_TEMP/want-devices.txt"
 
           cp "$RUNNER_TEMP/g100.config" .config
+          # 25.12 apk 源索引缺 librt 虚拟包，显式编入 librt/libpthread 空包杜绝装包报错
+          printf 'CONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\n' >> .config
           make defconfig
+          grep -Fxq 'CONFIG_PACKAGE_librt=y' .config || { echo "::error::CONFIG_PACKAGE_librt 未生效"; exit 1; }
+          grep -Fxq 'CONFIG_PACKAGE_libpthread=y' .config || { echo "::error::CONFIG_PACKAGE_libpthread 未生效"; exit 1; }
 
           while read -r dev
           do

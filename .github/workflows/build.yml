@@ -277,13 +277,17 @@ jobs:
           # 关键点：必须先指定 target/subtarget/device，否则默认平台(x86)下 Kconfig
           # 根本不生成 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_* 符号，探测必然失败。
           TARGET_SYM="CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE_NAME}"
-          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\n' "$TARGET_SYM" > .config
+          # 25.12 apk 源索引里缺少 librt 虚拟包，但 libuv1/ttyd 等包仍依赖它；
+          # 显式编入 librt/libpthread 空包，杜绝装包时报 "librt (no such package)"。
+          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\nCONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\n' "$TARGET_SYM" > .config
           make defconfig
 
           echo "Resolved device symbol: $TARGET_SYM (source name: $DEVICE_NAME)"
           echo "Selected device:"
           grep -E "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y" .config || true
           grep -q "^${TARGET_SYM}=y" .config || { echo "::error::机型 $DEVICE_NAME 未生效"; exit 1; }
+          grep -Fxq 'CONFIG_PACKAGE_librt=y' .config || { echo "::error::CONFIG_PACKAGE_librt 未生效"; exit 1; }
+          grep -Fxq 'CONFIG_PACKAGE_libpthread=y' .config || { echo "::error::CONFIG_PACKAGE_libpthread 未生效"; exit 1; }
 
       - name: Download sources, compile, collect ${{ matrix.device }}
         run: |
