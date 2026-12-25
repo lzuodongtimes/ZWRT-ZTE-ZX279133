@@ -7,6 +7,7 @@ name: 【中兴免拆刷机工具】三大独立项目自动编译
 # 每 6 小时（UTC 0/6/12/18 点）各自检测上游 HEAD：有更新才编译，无更新跳过。
 # 手动触发、或本 workflow 有 push 时，三条线全部强制编译。
 # 刷机产物逐文件平铺发布（点开即下载，无需解压）；仅保留 1 个源码快照 tar.gz 供上游删库还原。
+# F7005 例外：脚本、mtdrw、完整 kexec-kit 与两个 bootweb 镜像打成一个解压即用的整包 zip。
 # G7615AV5 一键 .bat/.py 强依赖目录结构，额外提供 1 个整套工具 zip；固件本身仍单文件发布。
 
 on:
@@ -125,7 +126,7 @@ jobs:
           done
           ls -lh ../../build-f7005/
 
-      - name: Prepare direct files and source snapshot
+      - name: Prepare kit zip and source snapshot
         if: env.SHOULD_BUILD == 'true'
         shell: bash
         run: |
@@ -134,27 +135,21 @@ jobs:
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-f7005
-          cp -a build-f7005/bootweb-f7005-*-ubi.img build-f7005/offline-verification.json release-f7005/
-          python3 scripts/bundle-bootweb.py \
-            --src src/flash-script --mtdrw src/flash-script/mtdrw \
-            --kexec-kit src/flash-script/kexec-kit \
-            --out release-f7005/bootweb-menu-standalone.py
           cat > src/SOURCES.txt <<SOURCES_EOF
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
           上游: traceless/zte133-flash @ ${UPSTREAM_SHA}
-          编译脚本: .github/workflows/build-flash-tools.yml, bundle-bootweb.py
+          编译脚本: .github/workflows/build-flash-tools.yml, package-bootweb.py
 
           镜像按 U-Boot 指纹绑定，按本机 0x0..0x20000 SHA256 校验：
             bootweb-f7005-becab8d8-ubi.img : SHA256 ${BASE_N19}
             bootweb-f7005-8b8a9c40-ubi.img : SHA256 ${BASE_N22}
-          单文件 bootweb-menu-standalone.py 含 bootweb_menu.py 全部依赖、内嵌 mtdrw
-          与完整 kexec-kit/（Image-diag、kexec、initramfs 模板等，首次运行自动释放到同目录），
-          已在本 Release 单独发布，无需解压本快照；全量源码亦在此存档。
+          整包 f7005-bootweb-kit-${SHORT_SHA}.zip 已包含 bootweb_menu.py 全部依赖、
+          mtdrw、完整 kexec-kit/ 与两个 bootweb 镜像，解压即用，无需解压本快照。
           其余批次需先用 boards.py 的 known_bases 或实测指纹重新构建。
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
-          cp scripts/bundle-bootweb.py src/bundle-bootweb.py
+          cp scripts/package-bootweb.py src/package-bootweb.py
           tar -czf "release-f7005/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
           python3 scripts/gen-supported-models.py \
             --source "traceless/zte133-flash" --sha "$UPSTREAM_SHA" \
@@ -174,6 +169,13 @@ jobs:
             cat release-f7005/MODELS_SUMMARY.txt
             echo "MODELS_EOF"
           } >> "$GITHUB_ENV"
+          python3 scripts/package-bootweb.py \
+            --src src/flash-script \
+            --image build-f7005/bootweb-f7005-becab8d8-ubi.img \
+            --image build-f7005/bootweb-f7005-8b8a9c40-ubi.img \
+            --extra build-f7005/offline-verification.json \
+            --extra release-f7005/SUPPORTED-MODELS.txt \
+            --out "release-f7005/f7005-bootweb-kit-${SHORT_SHA}.zip"
           ls -lh release-f7005/
 
       - name: Remove previous archive assets
@@ -189,8 +191,8 @@ jobs:
           for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
             NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
             case "$NAME" in
-              bootweb-menu-standalone.py) ;;
-              f7005-bootweb-tools-*.tar.gz|bootweb-f7005mv3-N19-ubi.img|bootweb-f7005mv3-N22-ubi.img|*.py|mtdrw)
+              SUPPORTED-MODELS.txt|source-*.tar.gz) ;;
+              *)
                 echo "remove stale asset: $NAME"
                 gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
             esac
@@ -203,12 +205,16 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: F7005 bootweb 免拆工具 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
           body: |
-            `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像，单文件直接下载。
+            `traceless/zte133-flash` 自动编译产物：F7005MV3 免拆刷机整包，一个 zip 解压即用。
 
-            - `bootweb-menu-standalone.py`：**自包含单文件**（约 21 MB），已合并 `bootweb_menu.py` + 全部 Python 依赖（`boards.py` / `bootweb_env.py` / `bootweb_mtdrw.py` / `bootweb_kexec.py` / `aes_ecb.py` / `zteonu.py` / `tftp_server.py`），并内嵌设备端 `mtdrw` 二进制与**完整 `kexec-kit/`**（`Image-diag`、`Image-diag-sg350h`、`kexec`、动态库、initramfs 模板、补丁与脚本，压缩内嵌，首次运行自动释放到脚本同目录，约 36 MB）。5 分区 OpenWrt 的 kexec 安装路径可直接使用，无需额外下载；与自检匹配的镜像放同一文件夹，直接 `python bootweb-menu-standalone.py` 即可，无需解压源码包。
-            - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：F7005MV3 bootweb 镜像，对应 U-Boot 指纹前 8 位 `becab8d8` / `8b8a9c40`。先跑菜单 `[1] 自检`，**只把匹配的那一个**放进脚本目录；精确 SHA256 对照见 `SUPPORTED-MODELS.txt`。
-            - `offline-verification.json`：离线校验报告。
-            - `source-*.tar.gz`：本次编译的完整上游源码快照（含 `kexec-kit` 等大文件）+ 本编译脚本，上游删库也能还原。
+            - `f7005-bootweb-kit-${{ env.SHORT_SHA }}.zip`：**解压后与脚本同目录已备齐全部文件**：
+              - `bootweb_menu.py` + 全部 Python 依赖（`boards.py` / `bootweb_env.py` / `bootweb_mtdrw.py` / `bootweb_kexec.py` / `aes_ecb.py` / `zteonu.py` / `tftp_server.py`）与设备端 `mtdrw`；
+              - **完整 `kexec-kit/`**（`Image-diag`、`Image-diag-sg350h`、`kexec`、动态库、initramfs 模板、补丁与脚本，共 21 个文件），5 分区 OpenWrt 的 kexec 安装路径直接使用；
+              - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：F7005MV3 镜像，对应 U-Boot 指纹前 8 位 `becab8d8` / `8b8a9c40`。先跑菜单 `[1] 自检`，**只保留匹配的那一个**；精确 SHA256 对照见 `SUPPORTED-MODELS.txt`；
+              - `offline-verification.json` 离线校验报告、`SUPPORTED-MODELS.txt`、`README.txt` 使用说明。
+              解压后直接运行 `python bootweb_menu.py`，无需再下载或合并任何文件。
+            - `SUPPORTED-MODELS.txt`：支持的具体光猫型号与镜像指纹对照（单独发布，便于不下载 zip 直接查看）。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译/打包脚本，上游删库也能还原。
             - 镜像按指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
 
@@ -218,9 +224,7 @@ jobs:
 
             upstream_sha: ${{ env.UPSTREAM_SHA }}
           files: |
-            release-f7005/bootweb-f7005-*-ubi.img
-            release-f7005/bootweb-menu-standalone.py
-            release-f7005/offline-verification.json
+            release-f7005/f7005-bootweb-kit-${{ env.SHORT_SHA }}.zip
             release-f7005/SUPPORTED-MODELS.txt
             release-f7005/source-${{ env.SHORT_SHA }}.tar.gz
 
