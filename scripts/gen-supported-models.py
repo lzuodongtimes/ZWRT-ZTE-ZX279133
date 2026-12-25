@@ -104,8 +104,19 @@ def main() -> None:
     print("wrote", dest, "boards=", names, "models=", len(models), "excerpt=", len(excerpt))
 
     if args.summary_out:
+        # 优先用上游 README 明确的支持范围声明，避免把"不支持/测试机"混进支持列表
+        scope = [
+            s for s in excerpt
+            if re.search(r"专为|适用|仅限|机型表|不支持", s)
+            and re.search(r"ZX2791|F\d{4}|G\d{4}|SG\d{3}", s)
+            and len(s) < 400
+        ]
         if names:
             summary = "机型表： " + " / ".join(names)
+            if scope:
+                summary += "\n" + scope[0][:260]
+        elif scope:
+            summary = scope[0][:300]
         elif models:
             summary = "上游文本型号索引（含原文提及的不支持/测试机，以文档内支持范围摘录为准）： " + " / ".join(models[:12])
         else:

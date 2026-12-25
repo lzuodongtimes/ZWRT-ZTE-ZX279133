@@ -305,7 +305,7 @@ jobs:
           z = zipfile.ZipFile("src/dist/ZTE-BootWeb-Windows刷机工具.zip")
           for name in z.namelist():
               if name.endswith("ZTE-BootWeb刷机工具.exe"):
-                  pathlib.Path("release-ztebw/ZTE-BootWeb刷机工具.exe").write_bytes(z.read(name))
+                  pathlib.Path("release-ztebw/ZTE-BootWeb.exe").write_bytes(z.read(name))
                   break
           else:
               raise SystemExit("GUI exe not found in upstream zip")
@@ -361,7 +361,7 @@ jobs:
           body: |
             `lhx11187/ZTE-BootWeb` 自动编译产物：ZX279131 / ZX279132 免拆裸机恢复台 + Windows 一键刷机工具，单文件直接下载。
 
-            - `ZTE-BootWeb刷机工具.exe`：Windows 图形一键刷入 BootWeb（已内嵌全部 payload，双击即用，无需解压）。
+            - `ZTE-BootWeb.exe`：Windows 图形一键刷入 BootWeb（已内嵌全部 payload，双击即用，无需解压）。
             - `bootweb.uImage`：ZX279131（F7610 / F7610U / F4610U / F7610M0）恢复台镜像。
             - `bootweb-g7615.uImage`：ZX279132（G7615 / HX5-FM1Pro）恢复台镜像。
             - `zx_bootweb_ctl` / `zx_bootweb_ctl_ponwrt`：设备端管理控制程序（OEM / PONWRT 两个版本）。
@@ -375,7 +375,7 @@ jobs:
 
             upstream_sha: ${{ env.UPSTREAM_SHA }}
           files: |
-            release-ztebw/ZTE-BootWeb刷机工具.exe
+            release-ztebw/ZTE-BootWeb.exe
             release-ztebw/bootweb.uImage
             release-ztebw/bootweb-g7615.uImage
             release-ztebw/zx_bootweb_ctl
@@ -463,10 +463,11 @@ jobs:
                 src/firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb \
                 src/firmware/sha256sums \
                 src/firmware/lite/zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin \
-                src/tools/ZTE-BootWeb刷机工具.exe src/tools/zteOnu.exe \
+                src/tools/zteOnu.exe \
                 src/tools/bootweb-g7615av5.uImage \
                 built-tools/mtd_flash_aarch64 built-tools/zte_boot \
                 release-g7615/
+          cp -a "src/tools/ZTE-BootWeb刷机工具.exe" release-g7615/ZTE-BootWeb.exe
           cp -a src/firmware/lite/sha256sums release-g7615/sha256sums-lite.txt
           # 一键 .bat/.py 强依赖目录结构，单独打一个保持目录的 zip
           cp -a src/firmware src/tools src/scripts src/*.bat stage-onekey/
@@ -535,7 +536,7 @@ jobs:
             - `zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin`：正式版固件（Full）。
             - `zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin`：Lite 版固件。
             - `zwrt-zte-zx279133-zte_g7615av5-initramfs.itb`：内存启动包（首刷/恢复用）。
-            - `ZTE-BootWeb刷机工具.exe` / `zteOnu.exe` / `bootweb-g7615av5.uImage`：Windows 刷机与 BootWeb 相关程序。
+            - `ZTE-BootWeb.exe` / `zteOnu.exe` / `bootweb-g7615av5.uImage`：Windows 刷机与 BootWeb 相关程序。
             - `mtd_flash_aarch64` / `zte_boot`：aarch64 交叉编译重编的板载程序。
             - `g7615av5-onekey-*.zip`：仅此一份压缩包，含一键 `.bat` 及依赖的 `scripts/ tools/ firmware/` 目录结构（一键脚本必须保持目录，无法平铺）。
             - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
@@ -553,7 +554,7 @@ jobs:
             release-g7615/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb
             release-g7615/sha256sums
             release-g7615/sha256sums-lite.txt
-            release-g7615/ZTE-BootWeb刷机工具.exe
+            release-g7615/ZTE-BootWeb.exe
             release-g7615/zteOnu.exe
             release-g7615/bootweb-g7615av5.uImage
             release-g7615/mtd_flash_aarch64
