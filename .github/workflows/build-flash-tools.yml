@@ -1,0 +1,377 @@
+name: 【中兴免拆刷机工具】三大独立项目自动编译
+
+# 独立发布线：编译三个免拆刷机开源项目，与固件线 / GUI 线隔离，互不串读 SHA。
+#  1) f7005-bootweb-   <- traceless/zte133-flash      (F7005MV3 bootweb + flash-script)
+#  2) zte-bootweb-     <- lhx11187/ZTE-BootWeb        (ZX279131/132 裸机恢复台 + Windows 一键工具)
+#  3) g7615av5-tools-  <- vhu231/ZWRT-G7615AV5        (G7615AV5 免拆工具包 + 预编译固件)
+# 每 6 小时（UTC 0/6/12/18 点）各自检测上游 HEAD：有更新才编译，无更新跳过。
+# 手动触发、或本 workflow 有 push 时，三条线全部强制编译。
+# 每个 Release 只保留 1 个产物压缩包 + 1 个源码快照，上游删库也能还原。
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '0 */6 * * *'
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-flash-tools.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-flash-tools
+  cancel-in-progress: false
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1. traceless/zte133-flash: F7005MV3 bootweb + flash-script
+  # ------------------------------------------------------------------
+  f7005-bootweb:
+    name: F7005 bootweb (traceless/zte133-flash)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      UPSTREAM: https://github.com/traceless/zte133-flash.git
+      PREFIX: f7005-bootweb-
+      SHOULD_BUILD: 'false'
+      ZIG_SHA: 24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c
+      LWIP_SHA: f6b070c3c43e6ce816aa0746e19b46cd0354c80d0cbf2fff2a39deab882c736a
+      BASE_N19: becab8d8baae720bfd80600863f9272bf2431632aa5245935bc27df861539ae0
+      BASE_N22: 8b8a9c40d6a3834b01900cb551d4c5194e27b226f6a9fb6ed9dee474ae7b4940
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream HEAD vs last release
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "$UPSTREAM" HEAD | awk '{print $1}')
+          SHORT=${SHA:0:8}
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
+          echo "上游 traceless/zte133-flash HEAD: $SHA"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "触发方式=${{ github.event_name }}，强制编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          LAST=$(git ls-remote --tags origin "refs/tags/${PREFIX}*" 2>/dev/null \
+                 | awk '{print $2}' | sed 's#refs/tags/##; s/\^{}//' \
+                 | grep -oE '[0-9a-f]{8}$' | sort -u | tail -1 || true)
+          echo "上次 ${PREFIX} release 记录的上游短 sha: ${LAST:-<无>}"
+          if [ "$SHORT" = "$LAST" ]; then
+            echo "上游未更新（$SHORT），跳过编译"
+          else
+            echo "检测到上游更新：${LAST:-<无>} -> $SHORT，开始编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Clone upstream
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf src
+          git clone --depth=1 "$UPSTREAM" src
+          echo "cloned $(git -C src rev-parse --short=8 HEAD)"
+
+      - name: Prepare Zig 0.14.1 and lwIP 2.2.0 (pinned)
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOOTWEB="src/bootweb"
+          mkdir -p "$BOOTWEB/.build/toolchain" "$BOOTWEB/.build/deps" /tmp/ft-dl
+          curl -fsSL "https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz" -o /tmp/ft-dl/zig.tar.xz
+          echo "$ZIG_SHA  /tmp/ft-dl/zig.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/ft-dl/zig.tar.xz -C "$BOOTWEB/.build/toolchain"
+          curl -fsSL "https://codeload.github.com/pbs05/uboot-an758x/tar.gz/4b91e112c345b8a4ad4f954775f3f4955f2cafb2" \
+               -o /tmp/ft-dl/lwip.tar.gz
+          echo "$LWIP_SHA  /tmp/ft-dl/lwip.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/ft-dl/lwip
+          tar -xzf /tmp/ft-dl/lwip.tar.gz -C /tmp/ft-dl/lwip
+          mkdir -p "$BOOTWEB/.build/deps/lwip-2.2.0"
+          cp -a /tmp/ft-dl/lwip/uboot-an758x-*/lib/lwip/lwip/src \
+                "$BOOTWEB/.build/deps/lwip-2.2.0/src"
+          "$BOOTWEB/.build/toolchain/zig-x86_64-linux-0.14.1/zig" version
+          ls "$BOOTWEB/.build/deps/lwip-2.2.0/src/core/tcp.c"
+
+      - name: Verify offline core and build F7005 bootweb images
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src/bootweb
+          python3 tools/verify.py
+          mkdir -p ../out ../../release-f7005
+          cp .build/offline-verification.json ../../release-f7005/offline-verification.json
+          for BASE in "$BASE_N19" "$BASE_N22"; do
+            TAG=${BASE:0:8}
+            echo "=== build bootweb for base $TAG ==="
+            python3 tools/build.py --vendor-ram --vendor-write --f7005-base "$BASE"
+            python3 tools/mk_f7005_img.py \
+              --out "../out/bootweb-f7005-${TAG}-ubi.img"
+            cp "../out/bootweb-f7005-${TAG}-ubi.img" \
+               "../../release-f7005/bootweb-f7005-${TAG}-ubi.img"
+          done
+          ls -lh ../../release-f7005/
+
+      - name: Package assets and source snapshot
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DATE=$(date -u +%Y.%m.%d)
+          echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
+          cp -a src/flash-script release-f7005/flash-script
+          tar -czf "release-f7005/f7005-bootweb-tools-${SHORT_SHA}.tar.gz" \
+              -C release-f7005 bootweb-f7005-*-ubi.img offline-verification.json flash-script
+          rm -rf release-f7005/flash-script release-f7005/bootweb-f7005-*-ubi.img \
+                 release-f7005/offline-verification.json
+          cat > src/SOURCES.txt <<SOURCES_EOF
+          F7005MV3 免拆 bootweb + flash-script 源码快照
+          构建日期(UTC): ${BUILD_DATE}
+          上游: traceless/zte133-flash @ ${UPSTREAM_SHA}
+          编译脚本: .github/workflows/build-flash-tools.yml
+
+          镜像按 U-Boot 指纹绑定，N19 / N22 两个已知指纹各出一个 img；
+          其余批次需先用 flash-script/boards.py 的 known_bases 或实测指纹重新构建。
+          SOURCES_EOF
+          cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
+          tar -czf "release-f7005/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          ls -lh release-f7005/
+
+      - name: Publish release
+        if: env.SHOULD_BUILD == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: F7005 bootweb 免拆工具 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
+          body: |
+            `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像 + 全套管刷脚本。
+
+            - `f7005-bootweb-tools-*.tar.gz`：两个已知 U-Boot 指纹（N19 / N22）的 `bootweb-f7005-*-ubi.img`、离线校验报告、`flash-script/` 全套工具。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
+            - bootweb 镜像按 `0x0..0x20000` 指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
+            - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
+
+            upstream_sha: ${{ env.UPSTREAM_SHA }}
+          files: release-f7005/*.tar.gz
+
+  # ------------------------------------------------------------------
+  # 2. lhx11187/ZTE-BootWeb: ZX279131/132 裸机恢复台 + Windows 一键工具
+  # ------------------------------------------------------------------
+  zte-bootweb:
+    name: ZTE-BootWeb (lhx11187/ZTE-BootWeb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      UPSTREAM: https://github.com/lhx11187/ZTE-BootWeb.git
+      PREFIX: zte-bootweb-
+      SHOULD_BUILD: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream HEAD vs last release
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "$UPSTREAM" HEAD | awk '{print $1}')
+          SHORT=${SHA:0:8}
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
+          echo "上游 lhx11187/ZTE-BootWeb HEAD: $SHA"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "触发方式=${{ github.event_name }}，强制编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          LAST=$(git ls-remote --tags origin "refs/tags/${PREFIX}*" 2>/dev/null \
+                 | awk '{print $2}' | sed 's#refs/tags/##; s/\^{}//' \
+                 | grep -oE '[0-9a-f]{8}$' | sort -u | tail -1 || true)
+          echo "上次 ${PREFIX} release 记录的上游短 sha: ${LAST:-<无>}"
+          if [ "$SHORT" = "$LAST" ]; then
+            echo "上游未更新（$SHORT），跳过编译"
+          else
+            echo "检测到上游更新：${LAST:-<无>} -> $SHORT，开始编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install cross toolchain
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 python3
+
+      - name: Clone and make dist
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf src
+          git clone --depth=1 "$UPSTREAM" src
+          echo "cloned $(git -C src rev-parse --short=8 HEAD)"
+          make -C src dist
+          ls -lh src/dist/
+
+      - name: Package assets and source snapshot
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DATE=$(date -u +%Y.%m.%d)
+          echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
+          mkdir -p release-ztebw
+          tar -czf "release-ztebw/zte-bootweb-dist-${SHORT_SHA}.tar.gz" -C src/dist .
+          cat > src/SOURCES.txt <<SOURCES_EOF
+          ZTE-BootWeb 免拆恢复台源码快照
+          构建日期(UTC): ${BUILD_DATE}
+          上游: lhx11187/ZTE-BootWeb @ ${UPSTREAM_SHA}
+          编译脚本: .github/workflows/build-flash-tools.yml
+
+          适用: ZX279131 (F7610/F7610U/F4610U/F7610M0), ZX279132 (G7615/HX5-FM1Pro)
+          不适用: ZX279133
+          SOURCES_EOF
+          cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
+          tar -czf "release-ztebw/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          ls -lh release-ztebw/
+
+      - name: Publish release
+        if: env.SHOULD_BUILD == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ZTE-BootWeb 免拆恢复台 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
+          body: |
+            `lhx11187/ZTE-BootWeb` 自动编译产物：ZX279131 / ZX279132 免拆裸机恢复台 + Windows 一键刷机工具。
+
+            - `zte-bootweb-dist-*.tar.gz`：`bootweb.uImage`、`bootweb-g7615.uImage`、`zx_bootweb_ctl*` 与 Windows 一键刷机工具包。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
+            - 仅适用 ZX279131 / ZX279132 对应机型，严禁跨芯片/跨机型刷写；首次刷机务必先在恢复台逐分区备份。
+            - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
+
+            upstream_sha: ${{ env.UPSTREAM_SHA }}
+          files: release-ztebw/*.tar.gz
+
+  # ------------------------------------------------------------------
+  # 3. vhu231/ZWRT-G7615AV5: G7615AV5 免拆工具包 + 板载 C 工具编译 + 预编译固件
+  # ------------------------------------------------------------------
+  g7615av5-tools:
+    name: G7615AV5 toolkit (vhu231/ZWRT-G7615AV5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      UPSTREAM: https://github.com/vhu231/ZWRT-G7615AV5.git
+      PREFIX: g7615av5-tools-
+      SHOULD_BUILD: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream HEAD vs last release
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "$UPSTREAM" HEAD | awk '{print $1}')
+          SHORT=${SHA:0:8}
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
+          echo "上游 vhu231/ZWRT-G7615AV5 HEAD: $SHA"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "触发方式=${{ github.event_name }}，强制编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          LAST=$(git ls-remote --tags origin "refs/tags/${PREFIX}*" 2>/dev/null \
+                 | awk '{print $2}' | sed 's#refs/tags/##; s/\^{}//' \
+                 | grep -oE '[0-9a-f]{8}$' | sort -u | tail -1 || true)
+          echo "上次 ${PREFIX} release 记录的上游短 sha: ${LAST:-<无>}"
+          if [ "$SHORT" = "$LAST" ]; then
+            echo "上游未更新（$SHORT），跳过编译"
+          else
+            echo "检测到上游更新：${LAST:-<无>} -> $SHORT，开始编译"
+            echo "SHOULD_BUILD=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install aarch64 toolchain and mtd headers
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential gcc-aarch64-linux-gnu libmtd-dev
+
+      - name: Clone and build board tools
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf src
+          git clone --depth=1 "$UPSTREAM" src
+          echo "cloned $(git -C src rev-parse --short=8 HEAD)"
+          mkdir -p built-tools release-g7615
+          aarch64-linux-gnu-gcc -Os -s -static -Wall -Wextra \
+              -o built-tools/mtd_flash_aarch64 src/tools/mtd_flash.c
+          aarch64-linux-gnu-gcc -Os -s -static -Wall -Wextra \
+              -o built-tools/zte_boot src/tools/zte_boot.c
+          file built-tools/*
+          ls -lh built-tools/
+
+      - name: Package toolkit and source snapshot
+        if: env.SHOULD_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DATE=$(date -u +%Y.%m.%d)
+          echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
+          mkdir -p release-g7615/payload
+          cp -a src/firmware src/tools src/scripts src/*.bat built-tools release-g7615/payload/
+          tar -czf "release-g7615/g7615av5-toolkit-${SHORT_SHA}.tar.gz" \
+              -C release-g7615/payload .
+          rm -rf release-g7615/payload
+          cat > src/SOURCES.txt <<SOURCES_EOF
+          G7615AV5 免拆工具包 + 预编译固件源码快照
+          构建日期(UTC): ${BUILD_DATE}
+          上游: vhu231/ZWRT-G7615AV5 @ ${UPSTREAM_SHA}
+          编译脚本: .github/workflows/build-flash-tools.yml
+
+          本包打包上游 firmware/ tools/ scripts/ 与一键 .bat，
+          并用 aarch64-linux-gnu-gcc 重新编译 tools/mtd_flash.c 与 tools/zte_boot.c
+          （见压缩包内 built-tools/）。完整 OpenWrt 固件编译见上游自身 workflow。
+          仅限 ZTE ZXHN G7615AV5 (vid=104)，严禁跨机型刷写。
+          SOURCES_EOF
+          cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
+          tar -czf "release-g7615/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
+          ls -lh release-g7615/
+
+      - name: Publish release
+        if: env.SHOULD_BUILD == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: G7615AV5 免拆工具包 ${{ env.BUILD_DATE }} (${{ env.PREFIX }}${{ env.SHORT_SHA }})
+          body: |
+            `vhu231/ZWRT-G7615AV5` 自动编译与打包产物：G7615AV5 免拆备份/刷机套件 + 预编译固件。
+
+            - `g7615av5-toolkit-*.tar.gz`：`firmware/`（Full / Lite / initramfs）、`tools/`、`scripts/`、一键 `.bat`，以及用 aarch64 交叉编译器重编的 `built-tools/mtd_flash_aarch64`、`built-tools/zte_boot`。
+            - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原。
+            - 仅限 ZTE ZXHN G7615AV5（移动 `vid=104`），严禁跨机型刷写；刷机前务必做全分区备份，严禁断电。
+            - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
+
+            upstream_sha: ${{ env.UPSTREAM_SHA }}
+          files: release-g7615/*.tar.gz
