@@ -99,6 +99,8 @@ jobs:
           mkdir -p "$BOOTWEB/.build/deps/lwip-2.2.0"
           cp -a /tmp/ft-dl/lwip/uboot-an758x-*/lib/lwip/lwip/src \
                 "$BOOTWEB/.build/deps/lwip-2.2.0/src"
+          cp -a /tmp/ft-dl/lwip/uboot-an758x-*/lib/lwip/lwip/COPYING \
+                "$BOOTWEB/.build/deps/lwip-2.2.0/COPYING"
           "$BOOTWEB/.build/toolchain/zig-x86_64-linux-0.14.1/zig" version
           ls "$BOOTWEB/.build/deps/lwip-2.2.0/src/core/tcp.c"
 
