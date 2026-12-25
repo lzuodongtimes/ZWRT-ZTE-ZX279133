@@ -277,17 +277,19 @@ jobs:
           # 关键点：必须先指定 target/subtarget/device，否则默认平台(x86)下 Kconfig
           # 根本不生成 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_* 符号，探测必然失败。
           TARGET_SYM="CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE_NAME}"
-          # 25.12 apk 源索引里缺少 librt 虚拟包，但 libuv1/ttyd 等包仍依赖它；
-          # 显式编入 librt/libpthread 空包，杜绝装包时报 "librt (no such package)"。
-          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\nCONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\n' "$TARGET_SYM" > .config
+          # 25.12 apk 源索引缺少 librt/libatomic1/kmod-sound-core 等依赖包，
+          # 显式编入 librt/libpthread 空包、libatomic 真库与 sound-core 内核模块，
+          # 杜绝装 ttyd/ffmpeg/python3 时报 "xxx (no such package)"。
+          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\nCONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\nCONFIG_PACKAGE_libatomic=y\nCONFIG_AUDIO_SUPPORT=y\nCONFIG_PACKAGE_kmod-sound-core=y\n' "$TARGET_SYM" > .config
           make defconfig
 
           echo "Resolved device symbol: $TARGET_SYM (source name: $DEVICE_NAME)"
           echo "Selected device:"
           grep -E "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y" .config || true
           grep -q "^${TARGET_SYM}=y" .config || { echo "::error::机型 $DEVICE_NAME 未生效"; exit 1; }
-          grep -Fxq 'CONFIG_PACKAGE_librt=y' .config || { echo "::error::CONFIG_PACKAGE_librt 未生效"; exit 1; }
-          grep -Fxq 'CONFIG_PACKAGE_libpthread=y' .config || { echo "::error::CONFIG_PACKAGE_libpthread 未生效"; exit 1; }
+          for sym in CONFIG_PACKAGE_librt CONFIG_PACKAGE_libpthread CONFIG_PACKAGE_libatomic CONFIG_AUDIO_SUPPORT CONFIG_PACKAGE_kmod-sound-core; do
+            grep -Fxq "${sym}=y" .config || { echo "::error::${sym} 未生效"; exit 1; }
+          done
 
       - name: Download sources, compile, collect ${{ matrix.device }}
         run: |

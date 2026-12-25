@@ -252,16 +252,17 @@ jobs:
           cd /tmp/fcm
           # 上游标准单机型配置法：先写 3 行 .config，再 make defconfig。
           TARGET_SYM="CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE_NAME}"
-          # 25.12 apk 源索引缺 librt 虚拟包，显式编入 librt/libpthread 空包杜绝装包报错
-          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\nCONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\n' "$TARGET_SYM" > .config
+          # 25.12 apk 源索引缺 librt/libatomic1/kmod-sound-core，显式编入对应包杜绝装包报错
+          printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\n%s=y\nCONFIG_PACKAGE_librt=y\nCONFIG_PACKAGE_libpthread=y\nCONFIG_PACKAGE_libatomic=y\nCONFIG_AUDIO_SUPPORT=y\nCONFIG_PACKAGE_kmod-sound-core=y\n' "$TARGET_SYM" > .config
           make defconfig
 
           echo "Resolved device symbol: $TARGET_SYM (source name: $DEVICE_NAME)"
           echo "Selected device:"
           grep -E "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y" .config || true
           grep -q "^${TARGET_SYM}=y" .config || { echo "::error::机型 $DEVICE_NAME 未生效"; exit 1; }
-          grep -Fxq 'CONFIG_PACKAGE_librt=y' .config || { echo "::error::CONFIG_PACKAGE_librt 未生效"; exit 1; }
-          grep -Fxq 'CONFIG_PACKAGE_libpthread=y' .config || { echo "::error::CONFIG_PACKAGE_libpthread 未生效"; exit 1; }
+          for sym in CONFIG_PACKAGE_librt CONFIG_PACKAGE_libpthread CONFIG_PACKAGE_libatomic CONFIG_AUDIO_SUPPORT CONFIG_PACKAGE_kmod-sound-core; do
+            grep -Fxq "${sym}=y" .config || { echo "::error::${sym} 未生效"; exit 1; }
+          done
 
       - name: Download sources, compile and collect firmware
         run: |
