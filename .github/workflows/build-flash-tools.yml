@@ -135,21 +135,24 @@ jobs:
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-f7005
           cp -a build-f7005/bootweb-f7005-*-ubi.img build-f7005/offline-verification.json release-f7005/
-          cp -a src/flash-script/*.py src/flash-script/mtdrw release-f7005/
+          python3 scripts/bundle-bootweb.py \
+            --src src/flash-script --mtdrw src/flash-script/mtdrw \
+            --out release-f7005/bootweb-menu-standalone.py
           cat > src/SOURCES.txt <<SOURCES_EOF
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
           上游: traceless/zte133-flash @ ${UPSTREAM_SHA}
-          编译脚本: .github/workflows/build-flash-tools.yml
+          编译脚本: .github/workflows/build-flash-tools.yml, bundle-bootweb.py
 
           镜像按 U-Boot 指纹绑定，按本机 0x0..0x20000 SHA256 校验：
             bootweb-f7005-becab8d8-ubi.img : SHA256 ${BASE_N19}
             bootweb-f7005-8b8a9c40-ubi.img : SHA256 ${BASE_N22}
-          bootweb_menu.py 及配套脚本已在本 Release 单独平铺，可直接下载运行；
-          全量源码（含 kexec-kit 等大文件）仍在本快照内。
+          单文件 bootweb-menu-standalone.py 含 bootweb_menu.py 全部依赖与内嵌 mtdrw，
+          已在本 Release 单独发布，无需解压本快照；全量源码（含 kexec-kit）在此存档。
           其余批次需先用 boards.py 的 known_bases 或实测指纹重新构建。
           SOURCES_EOF
           cp .github/workflows/build-flash-tools.yml src/build-flash-tools.yml
+          cp scripts/bundle-bootweb.py src/bundle-bootweb.py
           tar -czf "release-f7005/source-${SHORT_SHA}.tar.gz" -C src --exclude=.git .
           python3 scripts/gen-supported-models.py \
             --source "traceless/zte133-flash" --sha "$UPSTREAM_SHA" \
@@ -184,7 +187,8 @@ jobs:
           for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
             NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
             case "$NAME" in
-              f7005-bootweb-tools-*.tar.gz|bootweb-f7005mv3-N19-ubi.img|bootweb-f7005mv3-N22-ubi.img)
+              bootweb-menu-standalone.py) ;;
+              f7005-bootweb-tools-*.tar.gz|bootweb-f7005mv3-N19-ubi.img|bootweb-f7005mv3-N22-ubi.img|*.py|mtdrw)
                 echo "remove stale asset: $NAME"
                 gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
             esac
@@ -199,7 +203,7 @@ jobs:
           body: |
             `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像，单文件直接下载。
 
-            - `bootweb_menu.py`（含 `boards.py` / `bootweb_env.py` / `bootweb_mtdrw.py` / `zteonu.py` 等全部 `.py` 与 `mtdrw`）：安装 bootweb 的全套脚本，全部单文件平铺，下载到同一文件夹直接用 `python bootweb_menu.py` 运行，无需解压源码包。
+            - `bootweb-menu-standalone.py`：**自包含单文件**，已合并 `bootweb_menu.py` + 全部 Python 依赖（`boards.py` / `bootweb_env.py` / `bootweb_mtdrw.py` / `bootweb_kexec.py` / `aes_ecb.py` / `zteonu.py` / `tftp_server.py`），并内嵌 348 KB 设备端 `mtdrw` 二进制（首次运行自动释放到同目录）。与自检匹配的镜像放同一文件夹，直接 `python bootweb-menu-standalone.py` 即可，无需解压源码包。
             - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：F7005MV3 bootweb 镜像，对应 U-Boot 指纹前 8 位 `becab8d8` / `8b8a9c40`。先跑菜单 `[1] 自检`，**只把匹配的那一个**放进脚本目录；精确 SHA256 对照见 `SUPPORTED-MODELS.txt`。
             - `offline-verification.json`：离线校验报告。
             - `source-*.tar.gz`：本次编译的完整上游源码快照（含 `kexec-kit` 等大文件）+ 本编译脚本，上游删库也能还原。
@@ -213,8 +217,7 @@ jobs:
             upstream_sha: ${{ env.UPSTREAM_SHA }}
           files: |
             release-f7005/bootweb-f7005-*-ubi.img
-            release-f7005/*.py
-            release-f7005/mtdrw
+            release-f7005/bootweb-menu-standalone.py
             release-f7005/offline-verification.json
             release-f7005/SUPPORTED-MODELS.txt
             release-f7005/source-${{ env.SHORT_SHA }}.tar.gz
