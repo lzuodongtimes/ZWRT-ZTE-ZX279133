@@ -298,7 +298,7 @@ jobs:
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-ztebw
           cp -a src/dist/bootweb.uImage src/dist/bootweb-g7615.uImage \
-                src/dist/zx_bootweb_ctl src/dist/zx_bootweb_ctl_port release-ztebw/
+                src/dist/zx_bootweb_ctl src/dist/zx_bootweb_ctl_ponwrt release-ztebw/
           # Windows GUI exe 已内嵌全部 payload，单独下载即可双击运行
           python3 - <<'PY'
           import zipfile, pathlib
@@ -364,7 +364,7 @@ jobs:
             - `ZTE-BootWeb刷机工具.exe`：Windows 图形一键刷入 BootWeb（已内嵌全部 payload，双击即用，无需解压）。
             - `bootweb.uImage`：ZX279131（F7610 / F7610U / F4610U / F7610M0）恢复台镜像。
             - `bootweb-g7615.uImage`：ZX279132（G7615 / HX5-FM1Pro）恢复台镜像。
-            - `zx_bootweb_ctl` / `zx_bootweb_ctl_port`：设备端管理控制程序。
+            - `zx_bootweb_ctl` / `zx_bootweb_ctl_ponwrt`：设备端管理控制程序（OEM / PONWRT 两个版本）。
             - `source-*.tar.gz`：本次编译的完整上游源码快照 + 本编译脚本，上游删库也能还原（附 bat / PowerShell 备选安装脚本）。
             - 仅适用 ZX279131 / ZX279132 对应机型，**不支持 ZX279133**，严禁跨芯片/跨机型刷写；首次刷机务必先在恢复台逐分区备份。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
@@ -379,7 +379,7 @@ jobs:
             release-ztebw/bootweb.uImage
             release-ztebw/bootweb-g7615.uImage
             release-ztebw/zx_bootweb_ctl
-            release-ztebw/zx_bootweb_ctl_port
+            release-ztebw/zx_bootweb_ctl_ponwrt
             release-ztebw/SUPPORTED-MODELS.txt
             release-ztebw/source-${{ env.SHORT_SHA }}.tar.gz
 
