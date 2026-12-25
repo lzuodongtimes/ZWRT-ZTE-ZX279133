@@ -114,14 +114,15 @@ jobs:
           python3 tools/verify.py
           mkdir -p ../out ../../build-f7005
           cp .build/offline-verification.json ../../build-f7005/offline-verification.json
-          for BASE in "$BASE_N19" "$BASE_N22"; do
-            TAG=${BASE:0:8}
-            echo "=== build bootweb for base $TAG ==="
+          for PAIR in "N19:$BASE_N19" "N22:$BASE_N22"; do
+            BATCH=${PAIR%%:*}
+            BASE=${PAIR#*:}
+            echo "=== build bootweb for F7005MV3 ${BATCH} (${BASE:0:8}) ==="
             python3 tools/build.py --vendor-ram --vendor-write --f7005-base "$BASE"
             python3 tools/mk_f7005_img.py \
-              --out "../out/bootweb-f7005-${TAG}-ubi.img"
-            cp "../out/bootweb-f7005-${TAG}-ubi.img" \
-               "../../build-f7005/bootweb-f7005-${TAG}-ubi.img"
+              --out "../out/bootweb-f7005mv3-${BATCH}-ubi.img"
+            cp "../out/bootweb-f7005mv3-${BATCH}-ubi.img" \
+               "../../build-f7005/bootweb-f7005mv3-${BATCH}-ubi.img"
           done
           ls -lh ../../build-f7005/
 
@@ -134,14 +135,16 @@ jobs:
           echo "TAG=${PREFIX}${BUILD_DATE}-${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           mkdir -p release-f7005
-          cp -a build-f7005/bootweb-f7005-*-ubi.img build-f7005/offline-verification.json release-f7005/
+          cp -a build-f7005/bootweb-f7005mv3-*-ubi.img build-f7005/offline-verification.json release-f7005/
           cat > src/SOURCES.txt <<SOURCES_EOF
           F7005MV3 免拆 bootweb + flash-script 源码快照
           构建日期(UTC): ${BUILD_DATE}
           上游: traceless/zte133-flash @ ${UPSTREAM_SHA}
           编译脚本: .github/workflows/build-flash-tools.yml
 
-          镜像按 U-Boot 指纹绑定，N19 / N22 两个已知指纹各出一个 img；
+          镜像按具体型号 + U-Boot 批次命名，按本机 0x0..0x20000 SHA256 校验：
+            bootweb-f7005mv3-N19-ubi.img : F7005MV3 N19, SHA256 ${BASE_N19}
+            bootweb-f7005mv3-N22-ubi.img : F7005MV3 N22, SHA256 ${BASE_N22}
           安装 bootweb 所需的 flash-script/ 在本源码快照内。
           其余批次需先用 flash-script/boards.py 的 known_bases 或实测指纹重新构建。
           SOURCES_EOF
@@ -152,6 +155,14 @@ jobs:
             --readme src/README.md --boards src/flash-script/boards.py \
             --out release-f7005/SUPPORTED-MODELS.txt \
             --summary-out release-f7005/MODELS_SUMMARY.txt
+          cat >> release-f7005/SUPPORTED-MODELS.txt <<IMAGES_EOF
+
+          --- 本 Release 镜像对照（两个都是 F7005MV3，按自检指纹只选一个）---
+          bootweb-f7005mv3-N19-ubi.img : F7005MV3 N19 批次
+            U-Boot 0x0..0x20000 SHA256 = ${BASE_N19}
+          bootweb-f7005mv3-N22-ubi.img : F7005MV3 N22 批次
+            U-Boot 0x0..0x20000 SHA256 = ${BASE_N22}
+          IMAGES_EOF
           {
             echo "MODELS_SUMMARY<<MODELS_EOF"
             cat release-f7005/MODELS_SUMMARY.txt
@@ -172,7 +183,7 @@ jobs:
           for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL}/assets" --jq '.[].id'); do
             NAME=$(gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" --jq '.name')
             case "$NAME" in
-              f7005-bootweb-tools-*.tar.gz)
+              f7005-bootweb-tools-*.tar.gz|bootweb-f7005-becab8d8-ubi.img|bootweb-f7005-8b8a9c40-ubi.img)
                 echo "remove stale asset: $NAME"
                 gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" >/dev/null ;;
             esac
@@ -187,10 +198,10 @@ jobs:
           body: |
             `traceless/zte133-flash` 自动编译产物：F7005MV3 bootweb 恢复台镜像，单文件直接下载。
 
-            - `bootweb-f7005-becab8d8-ubi.img` / `bootweb-f7005-8b8a9c40-ubi.img`：N19 / N22 两个已知 U-Boot 指纹对应的 bootweb 镜像，按本机 `0x0..0x20000` SHA256 选对应文件下载。
+            - `bootweb-f7005mv3-N19-ubi.img` / `bootweb-f7005mv3-N22-ubi.img`：两个都是 **F7005MV3** 的 bootweb 镜像，仅 U-Boot 批次不同（N19 指纹 `becab8d8…`，N22 指纹 `8b8a9c40…`）。先跑 `flash-script/bootweb_menu.py` 的 `[1] 自检`，按打印的本机指纹前 8 位**只下载对应那一个**；精确 SHA256 对照见 `SUPPORTED-MODELS.txt`。
             - `offline-verification.json`：离线校验报告。
             - `source-*.tar.gz`：本次编译的完整上游源码快照（含安装用 `flash-script/`）+ 本编译脚本，上游删库也能还原。
-            - 镜像按指纹绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
+            - 镜像按具体型号与批次绑定，不能跨批次/跨机型通用；写 flash 前务必备份 env 与整片闪存，严禁断电。
             - 每 6 小时检测上游，有更新才编译；手动触发强制编译。
 
             ## 支持的具体光猫型号（编译时从上游自动生成，随源码更新）
@@ -199,7 +210,7 @@ jobs:
 
             upstream_sha: ${{ env.UPSTREAM_SHA }}
           files: |
-            release-f7005/bootweb-f7005-*-ubi.img
+            release-f7005/bootweb-f7005mv3-*-ubi.img
             release-f7005/offline-verification.json
             release-f7005/SUPPORTED-MODELS.txt
             release-f7005/source-${{ env.SHORT_SHA }}.tar.gz
